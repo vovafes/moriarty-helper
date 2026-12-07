@@ -3,6 +3,8 @@
 from datetime import datetime
 
 import discord
+
+from core import voice_hold
 import pvp_module
 from discord import ui
 from legacy.app import bot, tree
@@ -1124,7 +1126,7 @@ class _CfgVoicePresenceView(ui.View):
                 await _voice_presence_ensure(inter.guild)
             else:
                 vc = inter.guild.voice_client
-                if vc and vc.is_connected():
+                if vc and vc.is_connected() and not voice_hold.is_held(vc.guild.id):
                     try:
                         await vc.disconnect(force=True)
                     except Exception:

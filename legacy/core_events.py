@@ -74,6 +74,7 @@ from legacy.tickets import (
 )
 from legacy.timers import (
     _voice_presence_ensure,
+    voice_presence_rejoin,
     backup_scheduler_loop,
     voice_presence_loop,
     vzh_reminder_loop,
@@ -87,6 +88,14 @@ from legacy.vzp_monitor import (
 from legacy.warns import (
     WarnListView,
 )
+
+
+_voice_rejoin_tasks: dict = {}  # { guild_id: asyncio.Task } — один реконнект на гильдию за раз
+
+
+async def _voice_presence_ensure_later(guild: discord.Guild, delay: float):
+    await asyncio.sleep(delay)
+    await _voice_presence_ensure(guild)
 
 
 @bot.event
@@ -114,11 +123,16 @@ async def on_voice_state_update(member: discord.Member, before: discord.VoiceSta
                 voice_join_times[gid] = {}
             voice_join_times[gid][uid] = now
 
-    # ── Войс-присутствие: переподключиться, если бота выкинуло ──
-    if member.id == bot.user.id and after.channel is None:
+    # ── Войс-присутствие: вернуться, если бота выкинули или утащили в другой канал ──
+    if member.id == bot.user.id and before.channel != after.channel:
         vp = voice_presence_settings.get(member.guild.id)
         if vp and vp.get("enabled") and vp.get("channel_id"):
-            asyncio.create_task(_voice_presence_ensure(member.guild))
+            gid = member.guild.id
+            task = _voice_rejoin_tasks.get(gid)
+            if task is None or task.done():
+                coro = (voice_presence_rejoin(member.guild) if after.channel is None
+                        else _voice_presence_ensure_later(member.guild, 5))
+                _voice_rejoin_tasks[gid] = asyncio.create_task(coro)
 
     # ── Приватные комнаты ──
     settings = private_vc_settings.get(member.guild.id)

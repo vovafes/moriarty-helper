@@ -2,6 +2,8 @@
 
 import discord
 
+from core import voice_hold
+
 import pvp_module
 from core import modules
 from legacy.state import (
@@ -112,7 +114,7 @@ async def _vp_apply(guild, enabled):
         await _voice_presence_ensure(guild)
     else:
         vc = guild.voice_client
-        if vc and vc.is_connected():
+        if vc and vc.is_connected() and not voice_hold.is_held(vc.guild.id):
             try:
                 await vc.disconnect(force=True)
             except Exception:

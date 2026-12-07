@@ -62,6 +62,7 @@ MODULE_EXTENSIONS: list[str] = [
     "modules.community_tools",
     "modules.support_team",
     "modules.monopoly",
+    "modules.music",
 ]
 
 

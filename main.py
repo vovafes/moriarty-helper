@@ -7,6 +7,11 @@ schema, managed from the web panel). This file only wires them together.
 """
 
 import os
+import sys
+
+# Под systemd stdout не терминал и буферизуется блоками: WARNING-строки из print()
+# попадали в journalctl с большой задержкой или терялись. Построчно — сразу.
+sys.stdout.reconfigure(line_buffering=True)
 
 import pvp_module
 from legacy.app import bot, tree  # noqa: F401  (tree registers the slash commands below)

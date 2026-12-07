@@ -470,12 +470,21 @@ class Player:
             print(f"WARNING: music guild={self.guild_id}: {error!r}")
         src, track = self._source, self.current
         failed = src.error_text() if isinstance(src, YtdlpSource) else None
+        if isinstance(src, YtdlpSource) and track is not None:
+            print(f"INFO: music guild={self.guild_id} finished {track.title!r} after "
+                  f"{time.monotonic() - src.started:.0f}s, error={error!r}, yt-dlp={failed!r}")
         user_skip = self._skip
         if isinstance(src, YtdlpSource) and not failed and not user_skip and track is not None and track.duration:
             played = time.monotonic() - src.started
             if played < track.duration * 0.5 and played < track.duration - 10:
                 print(f"WARNING: music guild={self.guild_id} track={track.url!r}: оборвался через {played:.0f}s из {track.duration}s")
         asyncio.run_coroutine_threadsafe(self._finished(track, None if user_skip else failed), self.bot.loop)
+
+    async def _log_started(self, track: Track):
+        await asyncio.sleep(5)
+        guild = self.guild
+        if guild is not None and self.current is track:
+            log_diag(guild, f"playing {track.title!r} (5s in)")
 
     async def _finished(self, track, failed: str | None):
         if failed and track is not None:
@@ -531,6 +540,7 @@ class Player:
                             break
                     self._source = raw
                     vc.play(wrap(raw, self.volume), after=self._after)
+                    asyncio.ensure_future(self._log_started(queue_next))
                     self._cancel_idle()
                     self.prepare_next()
                     await self.refresh_panel()
@@ -695,6 +705,42 @@ def player_embed(p: Player) -> discord.Embed:
         e.add_field(name=f"Очередь — {len(p.queue)} ({fmt_duration(total) if total else '?'})",
                     value=embeds.clip("\n".join(lines), 1024), inline=False)
     return e
+
+
+# ── diagnostics ─────────────────────────────────────────────────────────────
+
+def voice_diag(guild: discord.Guild) -> dict:
+    """What the voice connection looks like from inside: is audio actually being sent, and can
+    it be encrypted? (Discord drops unencrypted frames in E2EE/DAVE calls: silence, no error.)"""
+    vc = guild.voice_client
+    me = guild.me.voice if guild.me else None
+    d = {"connected": bool(vc and vc.is_connected()), "channel": getattr(getattr(vc, "channel", None), "name", None),
+         "playing": bool(vc and vc.is_playing()), "paused": bool(vc and vc.is_paused()),
+         "self_mute": getattr(me, "self_mute", None), "server_mute": getattr(me, "mute", None),
+         "suppress": getattr(me, "suppress", None), "opus": discord.opus.is_loaded()}
+    try:
+        import discord.voice_state as vs
+        d["davey_installed"] = vs.has_dave
+    except Exception:
+        pass
+    conn = getattr(vc, "_connection", None)
+    if conn is not None:
+        sess = getattr(conn, "dave_session", None)
+        d["dave_version"] = getattr(conn, "dave_protocol_version", None)
+        d["dave_session"] = sess is not None
+        d["dave_ready"] = getattr(sess, "ready", None) if sess is not None else None
+        try:
+            d["can_encrypt"] = conn.can_encrypt
+        except Exception:
+            pass
+    player = getattr(vc, "_player", None)
+    if player is not None:
+        d["frames_sent"] = getattr(player, "loops", None)
+    return d
+
+
+def log_diag(guild: discord.Guild, what: str) -> None:
+    print(f"INFO: music guild={guild.id} {what}: {voice_diag(guild)}")
 
 
 # ── permissions ─────────────────────────────────────────────────────────────
@@ -1017,6 +1063,17 @@ class Music(commands.Cog):
     @commands.guild_only()
     async def shuffle_cmd(self, ctx):
         await self._reply(ctx, do_shuffle(ctx.author, player_for(self.bot, ctx.guild.id)))
+
+    @commands.command(name="musicdebug")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def musicdebug_cmd(self, ctx):
+        d = voice_diag(ctx.guild)
+        p = PLAYERS.get(ctx.guild.id)
+        d["current"] = p.current.title if p and p.current else None
+        d["queue"] = len(p.queue) if p else 0
+        log_diag(ctx.guild, "musicdebug")
+        await ctx.send("```\n" + "\n".join(f"{k}: {v}" for k, v in d.items()) + "\n```")
 
     @commands.command(name="queue", aliases=["q", "np", "очередь", "плеер"])
     @commands.guild_only()

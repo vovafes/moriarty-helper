@@ -345,7 +345,10 @@ class YtdlpSource(discord.FFmpegPCMAudio):
         self._first: bytes | None = None
         self._err = tempfile.TemporaryFile()
         cmd = [sys.executable, "-m", "yt_dlp", "-f", YTDLP_FORMAT, "-o", "-", "-q", "--no-warnings",
-               "--no-playlist", "--force-ipv4", "--ffmpeg-location", ffmpeg_exe()]
+               "--no-playlist", "--force-ipv4", "--ffmpeg-location", ffmpeg_exe(),
+               # HLS (формат 234) качает ffmpeg и отдаёт нормальный mpegts. Родной загрузчик yt-dlp
+               # просто склеивает сегменты в stdout, и у части видео звук обрывался через 5 с.
+               "--downloader", "m3u8:ffmpeg"]
         dn = deno_exe()
         if dn:
             cmd += ["--js-runtimes", f"deno:{dn}"]
@@ -468,6 +471,10 @@ class Player:
         src, track = self._source, self.current
         failed = src.error_text() if isinstance(src, YtdlpSource) else None
         user_skip = self._skip
+        if isinstance(src, YtdlpSource) and not failed and not user_skip and track is not None and track.duration:
+            played = time.monotonic() - src.started
+            if played < track.duration * 0.5 and played < track.duration - 10:
+                print(f"WARNING: music guild={self.guild_id} track={track.url!r}: оборвался через {played:.0f}s из {track.duration}s")
         asyncio.run_coroutine_threadsafe(self._finished(track, None if user_skip else failed), self.bot.loop)
 
     async def _finished(self, track, failed: str | None):

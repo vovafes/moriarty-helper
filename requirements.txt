@@ -2,6 +2,8 @@ discord.py[voice]==2.7.1
 aiohttp
 python-dotenv==1.0.1
 PyNaCl==1.5.0
+# E2EE голоса: 0.2.0 нужен для core/dave_fix.py (бэкпорт discord.py #10548)
+davey==0.2.0
 beautifulsoup4==4.12.3
 # музыка: yt-dlp ищет поток, ffmpeg и deno (JS-рантайм для YouTube) ставятся колёсами pip — apt не нужен
 yt-dlp[default]>=2026.12.6

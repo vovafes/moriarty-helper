@@ -13,6 +13,10 @@ import sys
 # попадали в journalctl с большой задержкой или терялись. Построчно — сразу.
 sys.stdout.reconfigure(line_buffering=True)
 
+# Голос с E2EE (DAVE): бэкпорт discord.py #10548, иначе бот играет, но его никто не слышит
+from core import dave_fix
+dave_fix.apply()
+
 import pvp_module
 from legacy.app import bot, tree  # noqa: F401  (tree registers the slash commands below)
 

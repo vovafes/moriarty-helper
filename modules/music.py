@@ -729,10 +729,16 @@ def voice_diag(guild: discord.Guild) -> dict:
         d["dave_version"] = getattr(conn, "dave_protocol_version", None)
         d["dave_session"] = sess is not None
         d["dave_ready"] = getattr(sess, "ready", None) if sess is not None else None
+        d["dave_session_has_key"] = getattr(sess, "can_encrypt", None) if sess is not None else None
         try:
             d["can_encrypt"] = conn.can_encrypt
         except Exception:
             pass
+    try:
+        from core import dave_fix
+        d["dave_fix"] = dave_fix.APPLIED
+    except Exception:
+        pass
     player = getattr(vc, "_player", None)
     if player is not None:
         d["frames_sent"] = getattr(player, "loops", None)

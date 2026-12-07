@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -58,6 +59,7 @@ RESOLVE_TIMEOUT = 60
 # tv-клиента есть рекламная пауза 10–30 с, которую yt-dlp честно выжидает перед загрузкой.
 # Для Discord (он сам пережимает в opus ~96 кбит/с) качества 234 хватает.
 YTDLP_FORMAT = "234/233/bestaudio/best"
+MAX_FAILS_IN_ROW = 3
 PRIME_TIMEOUT = 90          # сек на старт звука (рекламная пауза YouTube + загрузка)
 LOOP_MODES = ("off", "track", "queue")
 LOOP_LABEL = {"off": "выкл", "track": "🔂 трек", "queue": "🔁 очередь"}
@@ -183,6 +185,28 @@ def looks_direct(url: str) -> bool:
     return path.endswith(AUDIO_EXT) or "stream" in path or "icecast" in host or "radio" in host
 
 
+def single_video(url: str) -> str:
+    """A YouTube link to one video keeps only that video. Links copied from a mix or a playlist
+    carry &list=... (a "Микс" is endless), and yt-dlp would queue the whole list. Only a
+    /playlist?list=... link means "play the playlist"."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.lower().removeprefix("www.").removeprefix("m.")
+    if host in ("youtube.com", "music.youtube.com") and parts.path == "/watch":
+        v = urllib.parse.parse_qs(parts.query).get("v")
+        if v:
+            return f"https://{'music.' if host.startswith('music.') else 'www.'}youtube.com/watch?v={v[0]}"
+    if host == "youtu.be" and parts.path.strip("/"):
+        return f"https://youtu.be/{parts.path.strip('/')}"
+    return url
+
+
+def friendly_error(msg: str) -> str:
+    msg = msg.replace("ERROR: ", "")
+    if "Sign in to confirm" in msg or "not a bot" in msg:
+        return "YouTube не пускает сервер бота (просит войти в аккаунт) — нужен файл cookies, сообщите администратору"
+    return msg
+
+
 def _track_from_info(info: dict, requester_id: int) -> Track:
     return Track(
         title=info.get("title") or info.get("webpage_url") or "Без названия",
@@ -247,6 +271,7 @@ def resolve_query(query: str, requester_id: int, limit: int = PLAYLIST_LIMIT) ->
     if is_spotify(query):
         return spotify_tracks(query, requester_id, limit)
     if is_url(query):
+        query = single_video(query)
         try:
             with yt_dlp.YoutubeDL(ydl_opts(noplaylist=False, extract_flat="in_playlist", playlistend=limit)) as y:
                 info = y.extract_info(query, download=False)
@@ -357,7 +382,12 @@ class YtdlpSource(discord.FFmpegPCMAudio):
     def error_text(self) -> str | None:
         """What yt-dlp complained about, if it failed (None if it was fine or we stopped it)."""
         code = self.dl.poll()
-        if code is None or code <= 0:
+        if code is None:  # ffmpeg может закончить на миг раньше, чем завершится упавший yt-dlp
+            try:
+                code = self.dl.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                return None
+        if code <= 0:
             return None
         try:
             self._err.seek(0)
@@ -408,6 +438,7 @@ class Player:
         self.text_channel_id: int | None = None
         self.panel: discord.Message | None = None
         self._skip = False
+        self._fails = 0
         self._source = None
         self._prepared: tuple[Track, discord.AudioSource] | None = None
         self._advance_lock = asyncio.Lock()
@@ -436,12 +467,32 @@ class Player:
             print(f"WARNING: music guild={self.guild_id}: {error!r}")
         src, track = self._source, self.current
         failed = src.error_text() if isinstance(src, YtdlpSource) else None
-        if failed and track is not None and not self._skip:
+        user_skip = self._skip
+        asyncio.run_coroutine_threadsafe(self._finished(track, None if user_skip else failed), self.bot.loop)
+
+    async def _finished(self, track, failed: str | None):
+        if failed and track is not None:
             # трек не заиграл (недоступен, регион, YouTube не пускает) — сказать и не крутить его по кругу
             self._skip = True
-            asyncio.run_coroutine_threadsafe(
-                self.say(f"⚠️ Не удалось включить **{embeds.clip(track.title, 80)}**: {embeds.clip(failed, 200)}"), self.bot.loop)
-        asyncio.run_coroutine_threadsafe(self.advance(), self.bot.loop)
+            await self._fail(track, failed)
+        else:
+            self._fails = 0
+        await self.advance()
+
+    async def _fail(self, track: Track, why: str):
+        """Report a track that would not start. Several in a row means the source itself is
+        broken (e.g. YouTube blocks the server): stop instead of burning through the queue."""
+        why = friendly_error(why)
+        print(f"WARNING: music guild={self.guild_id} track={track.url!r}: {why}")
+        self._fails += 1
+        if self._fails >= MAX_FAILS_IN_ROW:
+            self._fails = 0
+            self.queue.clear()
+            self._drop_prepared()
+            self.loop = "off"
+            await self.say(f"⛔ {MAX_FAILS_IN_ROW} трека подряд не запустились, очередь остановлена.\nПричина: {embeds.clip(why, 300)}", keep=True)
+        else:
+            await self.say(f"⚠️ Не удалось включить **{embeds.clip(track.title, 80)}**: {embeds.clip(why, 300)}", keep=True)
 
     async def advance(self):
         async with self._advance_lock:
@@ -479,7 +530,7 @@ class Player:
                     return
                 except Exception as e:
                     why = str(e) or ("слишком долго не загружался" if isinstance(e, TimeoutError) else type(e).__name__)
-                    await self.say(f"⚠️ Не удалось включить **{embeds.clip(queue_next.title, 80)}**: {embeds.clip(why, 200)}")
+                    await self._fail(queue_next, why)
                     queue_next = self.queue.pop(0) if self.queue else None
             self.current = None
             await self.refresh_panel()
@@ -586,11 +637,11 @@ class Player:
 
     # panel
 
-    async def say(self, text: str):
+    async def say(self, text: str, keep: bool = False):
         ch = self.bot.get_channel(self.text_channel_id) if self.text_channel_id else None
         if ch is not None:
             try:
-                await ch.send(embed=embeds.make("", text, COLOR), delete_after=30)
+                await ch.send(embed=embeds.make("", text, COLOR), delete_after=None if keep else 30)
             except discord.HTTPException:
                 pass
 

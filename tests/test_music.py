@@ -16,6 +16,11 @@ from modules import music as mu
 assert mu.fmt_duration(65) == "1:05" and mu.fmt_duration(3725) == "1:02:05" and mu.fmt_duration(None) == "🔴 эфир"
 assert mu.looks_direct("https://radio.example.com/live") and mu.looks_direct("http://x.com/a/b.mp3?x=1")
 assert mu.looks_direct("https://ice.icecast.net/mount") and not mu.looks_direct("https://youtube.com/watch?v=1")
+assert mu.single_video("https://www.youtube.com/watch?v=tHFS3EUTfQM&list=RDtHFS3EUTfQM&start_radio=1") == "https://www.youtube.com/watch?v=tHFS3EUTfQM"
+assert mu.single_video("https://youtu.be/tHFS3EUTfQM?list=RDx&si=1") == "https://youtu.be/tHFS3EUTfQM"
+assert mu.single_video("https://music.youtube.com/watch?v=abc&list=x") == "https://music.youtube.com/watch?v=abc"
+assert mu.single_video("https://www.youtube.com/playlist?list=PLx") == "https://www.youtube.com/playlist?list=PLx"
+assert "cookies" in mu.friendly_error("ERROR: [youtube] x: Sign in to confirm you're not a bot")
 assert not mu.looks_direct("believer") and mu.is_url("https://a") and not mu.is_url("a b")
 assert modules.get_config(1, "music")["enabled"] is True          # on by default
 assert mu.ffmpeg_exe(), "ffmpeg not found (pip install imageio-ffmpeg)"
@@ -93,6 +98,15 @@ async def main():
     p.queue += [T("bad"), T("ok")]
     await p.advance()
     assert vc.played[-1] == "ok"
+
+    # several failures in a row stop the queue instead of chewing through it
+    def always_bad(t):
+        raise RuntimeError("blocked")
+    mu.make_raw = always_bad
+    p.queue += [T(f"x{i}") for i in range(10)]
+    vc.finish(); await settle()
+    assert p.queue == [] and p.current is None and p._fails == 0
+    mu.make_raw = fake_raw
 
     # volume is clamped
     p.set_volume(500); assert p.volume == 1.5

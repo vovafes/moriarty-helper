@@ -22,6 +22,8 @@ Netscape cookies file at yt_cookies.txt (or point YTDLP_COOKIES at one).
 """
 
 import asyncio
+import ctypes.util
+import glob
 import json
 import os
 import re
@@ -97,6 +99,30 @@ def deno_exe() -> str | None:
         return deno.find_deno_bin()
     except Exception:
         return shutil.which("deno")
+
+
+def ensure_opus() -> bool:
+    """discord.py encodes audio with libopus. The server has no system libopus (and no apt
+    access), so fall back to the copy bundled in the PyAV wheel (av.libs/libopus-*.so)."""
+    if discord.opus.is_loaded():
+        return True
+    candidates = []
+    found = ctypes.util.find_library("opus")
+    if found:
+        candidates.append(found)
+    try:
+        import av
+        libs_dir = os.path.join(os.path.dirname(os.path.dirname(av.__file__)), "av.libs")
+        candidates += sorted(glob.glob(os.path.join(libs_dir, "libopus*.so*")))
+    except Exception:
+        pass
+    for lib in candidates:
+        try:
+            discord.opus.load_opus(lib)
+            return True
+        except Exception as e:
+            print(f"WARNING: music: libopus {lib} не загрузилась: {e!r}")
+    return False
 
 
 def cookies_file() -> str | None:
@@ -249,15 +275,18 @@ def resolve_query(query: str, requester_id: int, limit: int = PLAYLIST_LIMIT) ->
             t.direct, t.stream = True, query
         return [t]
 
-    errors = []
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts(noplaylist=False)) as y:
+    yt_error = None
+    try:  # ignoreerrors=False: иначе yt-dlp молча глотает ошибку результата поиска и причина теряется
+        with yt_dlp.YoutubeDL(ydl_opts(noplaylist=False, ignoreerrors=False)) as y:
             found = y.extract_info(f"ytsearch1:{query}", download=False)
         hits = [e for e in found.get("entries") or [] if e]
         if hits:
             return [_track_from_info(hits[0], requester_id)]
+        yt_error = "на YouTube ничего не нашлось"
     except Exception as ex:
-        errors.append(str(ex))
+        yt_error = str(ex).replace("ERROR: ", "")
+        print(f"WARNING: music youtube search {query!r}: {yt_error}")
+    errors = []
     for search in (f"scsearch5:{query}",):  # запасной вариант, если YouTube не пускает сервер
         try:
             with yt_dlp.YoutubeDL(ydl_opts(noplaylist=False, extract_flat="in_playlist")) as y:
@@ -272,7 +301,11 @@ def resolve_query(query: str, requester_id: int, limit: int = PLAYLIST_LIMIT) ->
                     errors.append(str(ex))
         except Exception as ex:
             errors.append(str(ex))
-    raise RuntimeError("ничего не нашлось" + (f" ({errors[0][:150]})" if errors else ""))
+    if errors and all("DRM" in e for e in errors):
+        sc = "на SoundCloud нашлись только треки под DRM"
+    else:
+        sc = errors[0].replace("ERROR: ", "")[:120] if errors else "на SoundCloud ничего не нашлось"
+    raise RuntimeError(f"YouTube: {yt_error[:200]}; запасной поиск — {sc}")
 
 
 class YtdlpSource(discord.FFmpegPCMAudio):
@@ -674,6 +707,8 @@ async def do_play(bot, member: discord.Member, query: str, text_channel_id: int)
         return "Музыка на этом сервере выключена."
     if yt_dlp is None or not ffmpeg_exe():
         return "На сервере бота не установлены yt-dlp/ffmpeg — сообщите администратору."
+    if not ensure_opus():
+        return "На сервере бота нет libopus (нужен пакет av из requirements.txt) — сообщите администратору."
     query = query.strip().strip("<>")
     if not query:
         return "Напишите название трека или ссылку."
@@ -838,6 +873,8 @@ class Music(commands.Cog):
         self.bot = bot
 
     async def cog_load(self):
+        if not ensure_opus():
+            print("WARNING: music: libopus не найдена — музыка играть не сможет")
         install_tools(self.bot, self)
         self.bot.add_view(PlayerView())
 

@@ -7,3 +7,5 @@ beautifulsoup4==4.12.3
 yt-dlp[default]>=2026.12.6
 imageio-ffmpeg>=0.6
 deno>=2.5
+# libopus для discord.py: на сервере её нет в системе, берём из колеса PyAV (av.libs/libopus-*.so)
+av>=14

@@ -19,6 +19,7 @@ assert mu.looks_direct("https://ice.icecast.net/mount") and not mu.looks_direct(
 assert not mu.looks_direct("believer") and mu.is_url("https://a") and not mu.is_url("a b")
 assert modules.get_config(1, "music")["enabled"] is True          # on by default
 assert mu.ffmpeg_exe(), "ffmpeg not found (pip install imageio-ffmpeg)"
+assert mu.ensure_opus() and discord.opus.is_loaded(), "libopus not found (pip install av)"
 
 
 class FakeVC:

@@ -49,7 +49,7 @@ except ImportError:  # the bot must still start without it; play then says what 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COLOR = 0x1DB954
-IDLE_RELEASE = 120          # сек тишины после конца очереди, потом бот возвращается в домашний канал
+IDLE_RELEASE = 600          # сек тишины после конца очереди, потом бот возвращается в домашний канал
 PLAYLIST_LIMIT = 50
 RESOLVE_TIMEOUT = 60
 # 234/233 — HLS-аудио YouTube (~128/48 кбит/с): отдаётся сразу. У обычных bestaudio-форматов

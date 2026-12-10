@@ -3,7 +3,7 @@
 
 import discord
 from discord import app_commands, ui
-from legacy.app import tree
+from legacy.app import bot, tree
 from legacy.helpers import (
     _footer,
     is_admin,
@@ -107,6 +107,7 @@ class PVCUserActionModal(ui.Modal):
 
         elif self.action == "transfer":
             private_vcs[vc.id]["owner_id"] = member.id
+            save_data()
             await vc.set_permissions(interaction.user, overwrite=None)
             await vc.set_permissions(member, connect=True, manage_channels=True, move_members=True)
             # Обновить панель
@@ -145,6 +146,76 @@ async def _refresh_pvc_panel(guild: discord.Guild, vc: discord.VoiceChannel):
         await msg.edit(embed=build_private_vc_embed(owner, vc))
     except Exception:
         pass
+
+
+async def cleanup_private_vc(guild: discord.Guild, vc_id: int, reason: str = "Приватный канал опустел") -> bool:
+    """Удаляет приватную комнату вместе с её панелью управления. Никогда не бросает.
+
+    Зачем: панель (сообщение с кнопками в канале панелей) оставалась висеть после
+    удаления комнаты. Её доставали через fetch_message, а ему нужно право «Читать
+    историю сообщений» — без него Forbidden молча глотался, и сообщение жило
+    дальше. Своё сообщение бот удаляет и без этого права, поэтому здесь удаление
+    идёт по id, без fetch. Все пути удаления комнаты (выход, перенос, удаление
+    канала руками, уборка при старте) идут через эту функцию.
+
+    Если саму комнату удалить не удалось (нет прав, сбой Discord), запись и панель
+    остаются: комната жива, и без панели владелец не смог бы ею управлять.
+    Повторная попытка будет при следующем выходе или при старте бота.
+    Возвращает True, если запись о комнате убрана.
+    """
+    data = private_vcs.pop(vc_id, None)
+    if data is None:
+        return False
+    vc = guild.get_channel(vc_id)
+    if vc is not None:
+        try:
+            await vc.delete(reason=reason)
+        except discord.NotFound:
+            pass  # уже удалена — панель всё равно убираем
+        except Exception as e:  # Forbidden / HTTPException
+            print(f"WARNING: не удалось удалить приватную комнату {vc_id}: {e}")
+            private_vcs[vc_id] = data
+            return False
+    save_data()
+    await _delete_pvc_panel(guild, data)
+    return True
+
+
+async def _delete_pvc_panel(guild: discord.Guild, data: dict) -> None:
+    msg_id, ch_id = data.get("panel_msg_id"), data.get("panel_channel_id")
+    if not (msg_id and ch_id):
+        return
+    panel_ch = guild.get_channel(ch_id)
+    if panel_ch is None:
+        return  # канал панелей удалён — вместе с сообщением
+    try:
+        await panel_ch.get_partial_message(msg_id).delete()
+    except discord.NotFound:
+        pass
+    except Exception as e:  # Forbidden / HTTPException: комнату это не держит
+        print(f"WARNING: не удалось удалить панель приватной комнаты ({ch_id}/{msg_id}): {e}")
+
+
+async def sweep_private_vcs(client: discord.Client) -> None:
+    """При старте убирает комнаты, опустевшие или удалённые, пока бот был выключен.
+
+    Зачем: пока бота нет, событий выхода он не видит, и комната с панелью
+    остались бы висеть до бесконечности. Комнаты с людьми не трогаем.
+    """
+    for vc_id, data in list(private_vcs.items()):
+        guild = client.get_guild(data.get("guild_id"))
+        if guild is None or guild.unavailable:
+            continue
+        vc = guild.get_channel(vc_id)
+        if vc is None or not vc.members:
+            await cleanup_private_vc(guild, vc_id, reason="Приватный канал опустел (уборка при старте)")
+
+
+@bot.listen("on_guild_channel_delete")
+async def _private_vc_deleted(channel: discord.abc.GuildChannel):
+    """Комнату удалили руками (владелец, админ) — её панель тоже должна уйти."""
+    if channel.id in private_vcs:
+        await cleanup_private_vc(channel.guild, channel.id)
 
 
 class PrivateVCView(ui.View):

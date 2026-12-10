@@ -1,7 +1,8 @@
 """Run: .venv/bin/python -m tests.test_cleanup_leftovers
 
 Things that must disappear together with what they belong to:
-* the "Обзвон" voice channel of a recruitment ticket, on every way a ticket closes.
+* the "Обзвон" voice channel of a recruitment ticket, on every way a ticket closes;
+* the control panel message of a private voice room, on every way the room goes away.
 Runs in a temp working dir so save_data() never touches the real data.json."""
 import asyncio, os, tempfile
 from pathlib import Path
@@ -15,6 +16,8 @@ import discord
 from core import db
 db.close(); db.init(Path(tempfile.mkdtemp()) / "t.sqlite")
 import main  # noqa  (registers the legacy modules exactly as the bot does)
+import legacy.core_events as ce
+import legacy.private_vc as pv
 import legacy.state as st
 import legacy.tickets as tk
 
@@ -182,8 +185,97 @@ async def tickets():
     assert st.ticket_voice_channels == {TICKET + 1: VOICE + 1}
 
 
+def member_in(guild, mid=7):
+    return H(id=mid, bot=False, guild=guild, display_name="Вова", mention=f"<@{mid}>")
+
+
+async def private_rooms():
+    ce.bot._connection.user = NS(id=999)     # on_voice_state_update compares against the bot's own id
+
+    def setup(room_fail=None, panel_fail=None, members=()):
+        reset()
+        room, panel = FakeVoice(ROOM, fail=room_fail, members=members), FakeText(PANEL_CH, fail=panel_fail)
+        guild = FakeGuild(room, panel)
+        st.private_vc_settings[G] = {"create_channel_id": 1, "category_id": 2, "panel_channel_id": PANEL_CH}
+        st.private_vcs[ROOM] = {"owner_id": 7, "guild_id": G, "panel_msg_id": 4242, "panel_channel_id": PANEL_CH}
+        return guild, room, panel
+
+    # 1. owner disconnects -> room and its panel go (fetch_message would be Forbidden: must not be needed)
+    guild, room, panel = setup()
+    await ce.on_voice_state_update(member_in(guild), NS(channel=room), NS(channel=None))
+    assert room.deleted and panel.partial_deleted == [4242], "panel message left behind on disconnect"
+    assert ROOM not in st.private_vcs
+
+    # 2. owner moved out into another channel -> same
+    guild, room, panel = setup()
+    await ce.on_voice_state_update(member_in(guild), NS(channel=room), NS(channel=FakeVoice(OTHER_ROOM)))
+    assert room.deleted and panel.partial_deleted == [4242], "panel message left behind on move"
+
+    # 3. someone is still inside -> nothing goes
+    guild, room, panel = setup(members=[member_in(None, 8)])
+    await ce.on_voice_state_update(member_in(guild), NS(channel=room), NS(channel=None))
+    assert not room.deleted and not panel.partial_deleted and ROOM in st.private_vcs
+
+    # 4. panel already gone / no permission: room cleanup completes, nothing raises
+    for err in (http_error(discord.NotFound, 404), http_error(discord.Forbidden, 403)):
+        guild, room, panel = setup(panel_fail=err)
+        await ce.on_voice_state_update(member_in(guild), NS(channel=room), NS(channel=None))
+        assert room.deleted and ROOM not in st.private_vcs
+
+    # 5. room already deleted -> the panel is still removed
+    guild, room, panel = setup(room_fail=http_error(discord.NotFound, 404))
+    assert await pv.cleanup_private_vc(guild, ROOM)
+    assert panel.partial_deleted == [4242] and ROOM not in st.private_vcs
+
+    # 6. room cannot be deleted (Forbidden) -> it lives on, so its panel stays usable and it's retried later
+    guild, room, panel = setup(room_fail=http_error(discord.Forbidden, 403))
+    assert not await pv.cleanup_private_vc(guild, ROOM)
+    assert not panel.partial_deleted and ROOM in st.private_vcs
+
+    # 7. room deleted by hand (owner/admin) -> panel goes too
+    guild, room, panel = setup()
+    del guild.channels[ROOM]
+    await pv._private_vc_deleted(NS(id=ROOM, guild=guild))
+    assert panel.partial_deleted == [4242] and ROOM not in st.private_vcs
+
+    # 8. startup sweep: empty room -> room + panel go; occupied room stays
+    guild, room, panel = setup()
+    busy = FakeVoice(OTHER_ROOM, members=[member_in(None, 8)]); guild.channels[OTHER_ROOM] = busy
+    st.private_vcs[OTHER_ROOM] = {"owner_id": 8, "guild_id": G, "panel_msg_id": 4343, "panel_channel_id": PANEL_CH}
+    await pv.sweep_private_vcs(NS(get_guild=lambda gid: guild if gid == G else None))
+    assert room.deleted and panel.partial_deleted == [4242]
+    assert not busy.deleted and list(st.private_vcs) == [OTHER_ROOM]
+
+    # 9. rooms survive a restart (otherwise neither room nor panel would ever be cleaned up)
+    st.save_data(); st.private_vcs.clear(); st.load_data()
+    assert list(st.private_vcs) == [OTHER_ROOM] and st.private_vcs[OTHER_ROOM]["panel_msg_id"] == 4343
+
+    # 10. owner leaves while the panel is still being posted -> the late panel is deleted, not orphaned
+    reset()
+    trigger, panel = FakeVoice(1), FakeText(PANEL_CH)
+    st.private_vc_settings[G] = {"create_channel_id": 1, "category_id": 2, "panel_channel_id": PANEL_CH}
+    created = {}
+    class Guild(FakeGuild):
+        async def create_voice_channel(self, **kw):
+            created["room"] = r = FakeVoice(ROOM); self.channels[ROOM] = r; return r
+    guild = Guild(trigger, panel)
+    member = member_in(guild)
+    async def move_to(ch): pass
+    member.move_to = move_to
+    real_send = panel.send
+    async def slow_send(*a, **kw):
+        # the owner disconnects right now, before send() returns
+        await ce.on_voice_state_update(member, NS(channel=created["room"]), NS(channel=None))
+        return await real_send(*a, **kw)
+    panel.send = slow_send
+    await ce.on_voice_state_update(member, NS(channel=None), NS(channel=trigger))
+    assert created["room"].deleted and ROOM not in st.private_vcs
+    assert panel.sent and panel.sent[0].deleted, "panel posted after the room was gone was left behind"
+
+
 async def main_():
     await tickets()
+    await private_rooms()
 
 
 asyncio.run(main_())

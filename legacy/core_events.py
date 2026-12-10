@@ -71,6 +71,7 @@ from legacy.tickets import (
     ApplicationReviewView,
     PostCloseView,
     TicketPanelView,
+    sweep_ticket_call_voices,
 )
 from legacy.timers import (
     _voice_presence_ensure,
@@ -242,6 +243,13 @@ async def on_ready():
     load_points()
     load_chips()
     load_roulette()
+    # Уборка того, что осталось от закрытого, пока бот был выключен (или старым кодом):
+    # войсы обзвона закрытых тикетов
+    for sweep in (sweep_ticket_call_voices,):
+        try:
+            await sweep(bot)
+        except Exception as e:
+            print(f"WARNING: {sweep.__name__} не удался: {e}")
     bot.add_view(AfkView())
     bot.add_view(InactiveView())
     bot.add_view(PrivateVCView())

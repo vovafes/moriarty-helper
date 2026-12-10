@@ -5,7 +5,7 @@ from datetime import datetime
 
 import discord
 from discord import app_commands, ui
-from legacy.app import now_msk, tree
+from legacy.app import bot, now_msk, tree
 from legacy.helpers import (
     DEFAULT_TICKET_DESC,
     DEFAULT_TICKET_TITLE,
@@ -92,6 +92,7 @@ class RejectModal(ui.Modal, title="❌ Причина отклонения"):
             "✅ Заявка отклонена. Канал закроется через 10 секунд.", ephemeral=True
         )
         await asyncio.sleep(10)
+        await _delete_ticket_call_voice(interaction.guild, self.channel.id)
         try:
             await self.channel.delete(reason="Заявка отклонена")
         except Exception:
@@ -256,18 +257,74 @@ async def _ensure_ticket_call_voice(
     return vc
 
 
-async def _delete_ticket_call_voice(guild: discord.Guild, ticket_channel_id: int):
-    """Удаляет голосовой канал обзвона, привязанный к тикету."""
+async def _delete_ticket_call_voice(guild: discord.Guild, ticket_channel_id: int) -> None:
+    """Удаляет голосовой канал обзвона, привязанный к тикету. Никогда не бросает.
+
+    Зачем: раньше его звала только кнопка «Удалить канал», а отклонение и одобрение
+    закрывали тикет мимо неё — войс «обзвон-ticket-XXXX» оставался висеть на сервере
+    навсегда. Теперь его зовёт каждый путь закрытия, поэтому любая ошибка Discord
+    (канал уже удалён руками — NotFound, у бота нет прав — Forbidden) только
+    логируется: закрытие тикета из-за войса падать не должно.
+
+    Общий канал обзвонов (/канал_обзвона) не удаляется никогда: старый код записывал
+    его в привязку тикета, и закрытие тикета снесло бы постоянный канал сервера.
+    """
     vc_id = ticket_voice_channels.pop(ticket_channel_id, None)
     if not vc_id:
         return
     save_data()
+    if vc_id == interview_channels.get(guild.id):
+        return
     vc = guild.get_channel(vc_id)
-    if isinstance(vc, discord.VoiceChannel):
+    if vc is None:
         try:
-            await vc.delete(reason="Тикет закрыт — обзвон завершён")
-        except Exception:
+            vc = await guild.fetch_channel(vc_id)
+        except discord.NotFound:
+            print(f"INFO: войс обзвона {vc_id} тикета {ticket_channel_id} уже удалён")
+            return
+        except discord.HTTPException as e:
+            print(f"WARNING: не удалось найти войс обзвона {vc_id} тикета {ticket_channel_id}: {e}")
+            return
+    if not isinstance(vc, discord.VoiceChannel):
+        return
+    try:
+        await vc.delete(reason="Тикет закрыт — обзвон завершён")
+    except discord.NotFound:
+        print(f"INFO: войс обзвона {vc_id} тикета {ticket_channel_id} уже удалён")
+    except discord.HTTPException as e:  # Forbidden — подкласс HTTPException
+        print(f"WARNING: не удалось удалить войс обзвона {vc_id} тикета {ticket_channel_id}: {e}")
+    except Exception as e:
+        print(f"WARNING: ошибка при удалении войса обзвона {vc_id}: {e}")
+
+
+async def sweep_ticket_call_voices(client: discord.Client) -> None:
+    """При старте удаляет войсы обзвона, чьи тикеты уже закрыты.
+
+    Зачем: тикет мог закрыться, пока бот был выключен (или старым кодом, который
+    войс не удалял), — тогда привязка в data.json осталась, а войс висит. Тикет
+    считается закрытым, только если Discord подтвердил NotFound: из-за пустого кэша
+    гильдии живой обзвон не сносим.
+    """
+    for ticket_id, vc_id in list(ticket_voice_channels.items()):
+        guild = next((g for g in client.guilds if g.get_channel(vc_id) is not None), None)
+        if guild is None or guild.get_channel(ticket_id) is not None:
+            continue
+        try:
+            await client.fetch_channel(ticket_id)
+            continue  # тикет жив, просто не в кэше
+        except discord.NotFound:
             pass
+        except Exception as e:
+            print(f"WARNING: не удалось проверить тикет {ticket_id}: {e}")
+            continue
+        await _delete_ticket_call_voice(guild, ticket_id)
+
+
+@bot.listen("on_guild_channel_delete")
+async def _ticket_channel_deleted(channel: discord.abc.GuildChannel):
+    """Тикет удалили вручную (мимо кнопок) — его обзвон тоже не должен остаться."""
+    if channel.id in ticket_voice_channels:
+        await _delete_ticket_call_voice(channel.guild, channel.id)
 
 
 class ApplicationReviewView(ui.View):
@@ -343,6 +400,8 @@ class ApplicationReviewView(ui.View):
                     pass
 
         bump_recruit_stat(interaction.guild_id, interaction.user.id, "approved")
+        # Заявка решена — обзвон окончен; иначе войс живёт, пока кто-то не нажмёт «Удалить канал»
+        await _delete_ticket_call_voice(interaction.guild, channel.id)
 
         await interaction.followup.send("✅ Заявка одобрена.", ephemeral=True)
         close_embed = discord.Embed(
@@ -479,13 +538,20 @@ class PostCloseView(ui.View):
             interview_channel_id = interview_channels.get(guild.id)
             voice_channel = guild.get_channel(interview_channel_id) if interview_channel_id else None
             if voice_channel is None:
+                # Повторное нажатие не плодит войсы: новый перезаписал бы привязку,
+                # и прежний уже никто бы не удалил
+                bound_id = ticket_voice_channels.get(interaction.channel.id)
+                voice_channel = guild.get_channel(bound_id) if bound_id else None
+            if voice_channel is None:
                 voice_channel = await guild.create_voice_channel(
                     name=f"Обзвон-тикет-{applicant_id}",
                     overwrites=overwrites,
                 )
 
-            ticket_voice_channels[interaction.channel.id] = voice_channel.id
-            save_data()
+                # Свой войс на тикет — привязываем, чтобы закрытие тикета его удалило.
+                # Общий канал обзвонов не привязываем: он постоянный.
+                ticket_voice_channels[interaction.channel.id] = voice_channel.id
+                save_data()
 
             try:
                 target = await interaction.client.fetch_user(applicant_id)

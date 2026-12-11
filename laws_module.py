@@ -60,7 +60,7 @@ GEMINI_MODELS = {"gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest", 
 # После выбранной модели пробуем эти (по порядку), если она перегружена (503/429/5xx) или не успела.
 # gemini-2.5-flash у Google сейчас отвечает лёгкой моделью: ~5 с вместо 15–60, качество приличное.
 GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-2.5-flash"]
-GEMINI_TIMEOUT = 45          # на одну модель; потом — следующая из цепочки
+GEMINI_TIMEOUT = 25          # на одну модель (обычно 11–16 с); дольше — значит перегружена, берём следующую
 GEMINI_MAX_OUTPUT = 8192     # вместе с «мышлением» модели
 ALLOWED_MODELS = GEMINI_MODELS | OLLAMA_MODELS | GROQ_MODELS
 

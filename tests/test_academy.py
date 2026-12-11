@@ -185,16 +185,17 @@ async def main():
     await modules.run_action("academy", "publish", {}, ctx)
 
     # submit a report
+    panel_now = reports.last
     assert (await submit(cadet, "https://i.imgur.com/a.png\nhttps://youtu.be/x", "сделал")).startswith("✅ Отчёт #")
     row = db.query("SELECT * FROM academy_reports ORDER BY id DESC LIMIT 1")[0]
     assert row["status"] == "pending" and row["points"] == 5 and row["task_name"] == "Патруль" and row["comment"] == "сделал"
-    rep_msg, rev_msg = reports.msgs[row["report_message_id"]], review.msgs[row["review_message_id"]]
-    assert "view" not in rep_msg.kw and rev_msg.kw["embed"].image.url == "https://i.imgur.com/a.png"
+    rev_msg = review.msgs[row["review_message_id"]]
+    assert row["report_message_id"] is None and reports.last is panel_now                # в общий канал отчёт не пишется
+    assert rev_msg.kw["embed"].image.url == "https://i.imgur.com/a.png"
     assert [b.custom_id for b in rev_msg.kw["view"].children] == [f"academy:approve:{row['id']}", f"academy:reject:{row['id']}"]
     assert "1. https://i.imgur.com/a.png\n2. https://youtu.be/x" in [f.value for f in rev_msg.kw["embed"].fields]
     # пинг как в заявках в семью: роль тега тикетов нет -> тикет-менеджер
     assert rev_msg.content == "<@&11>" and [r.id for r in rev_msg.kw["allowed_mentions"].roles] == [11]
-    assert rep_msg.content is None
 
     # task deleted while the form was open
     view = ac.PanelView(); i, out = inter(cadet); await view.submit.callback(i)
@@ -208,8 +209,7 @@ async def main():
     approve = ac.ApproveButton(row["id"])
     i, out = inter(cadet); await approve.callback(i); assert "только проверяющие" in out[-1]
     i, out = inter(tm); await approve.callback(i); assert "одобрен" in out[-1]
-    assert ac.get_points(G, 1) == 5 and rev_msg.deleted and not rep_msg.deleted     # с проверки убран, в отчётах остался
-    assert rep_msg.kw["embed"].fields[2].value == "✅ Одобрено" and "+5" in cadet.dms[-1]
+    assert ac.get_points(G, 1) == 5 and rev_msg.deleted and "+5" in cadet.dms[-1]
     i, out = inter(boss); await approve.callback(i); assert "уже рассмотрен" in out[-1] and ac.get_points(G, 1) == 5
     try: ac.decide(row["id"], "rejected", tm, "x"); assert False
     except modules.ValidationError: pass
@@ -268,6 +268,12 @@ async def main():
     await modules.run_action("academy", "reset_user", {"user": "1"}, ctx); assert ac.get_points(G, 1) == 0
     await modules.run_action("academy", "give", {"user": "1", "amount": 10}, ctx)
     await modules.run_action("academy", "reset_all", {}, ctx); assert ac.top(G) == []
+
+    # копии отчётов в общем канале от старой версии бота убираются при запуске
+    old = await reports.send(embed=discord.Embed(title="old"))
+    db.execute("UPDATE academy_reports SET report_channel_id=70, report_message_id=? WHERE id=?", (old.id, rid))
+    assert await ac.remove_public_copies(guild) == 1 and old.deleted
+    assert ac.get_report(rid)["report_message_id"] is None and await ac.remove_public_copies(guild) == 0
 
     # панель с 25 длинными заданиями и длинным текстом не превышает лимит эмбеда Discord (6000)
     big = {"panel_text": "т" * 4000, "threshold": 100, "panel_image": "не ссылка",

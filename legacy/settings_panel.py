@@ -1482,7 +1482,7 @@ class AcademyCfgView(ui.View):
         btn_panel.callback = _panel
         self.add_item(btn_panel)
 
-        self.add_item(_AcademyChannelPicker("reports_channel", 2, "📥 Канал отчётов (панель и отчёты)"))
+        self.add_item(_AcademyChannelPicker("reports_channel", 2, "📥 Канал отчётов (только панель академии)"))
         self.add_item(_AcademyChannelPicker("review_channel", 3, "🔎 Канал проверки (кнопки «Одобрить/Отклонить»)"))
 
 

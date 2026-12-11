@@ -80,7 +80,7 @@ MODULE = modules.register(modules.Module(
     description="Отчёты академии: участники сдают задания со ссылками на доказательства, тикет-менеджеры одобряют, баллы копятся до порога перевода.",
     fields=[
         {"key": "reports_channel", "label": "Канал отчётов", "type": "channel", "kind": "text", "default": None,
-         "help": "Здесь панель академии и все отчёты. Писать участникам лучше запретить."},
+         "help": "Здесь только панель академии: отчёты сюда не пишутся, их видят лишь проверяющие. Писать участникам лучше запретить."},
         {"key": "review_channel", "label": "Канал проверки", "type": "channel", "kind": "text", "default": None,
          "help": "Сюда приходят отчёты с кнопками «Одобрить/Отклонить»."},
         {"key": "submit_roles", "label": "Кто сдаёт отчёты", "type": "roles", "default": [],
@@ -405,27 +405,20 @@ def _submit_error(guild: discord.Guild, member, cfg: dict) -> str | None:
 
 async def submit_report(guild: discord.Guild, member, task: dict, proofs: list[str], comment: str | None) -> int:
     cfg = modules.get_config(guild.id, "academy")
-    rep_ch, rev_ch = guild.get_channel(cfg["reports_channel"]), guild.get_channel(cfg["review_channel"])
+    rev_ch = guild.get_channel(cfg["review_channel"])
     rid = await db.run(create_report, guild.id, member, task, proofs, comment)
     row = await db.run(get_report, rid)
-    rep_msg = None
+    # отчёт видят только проверяющие: в общий канал отчётов (там панель) он не пишется
     try:
-        rep_msg = await rep_ch.send(embed=build_report_embed(row, member.mention))
         ping_roles = [r for r in (guild.get_role(i) for i in _review_ping_role_ids(guild.id, cfg)) if r]
         rev_msg = await rev_ch.send(content=" ".join(r.mention for r in ping_roles) or None,
                                     embed=build_report_embed(row, member.mention), view=ReviewView(rid),
                                     allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=ping_roles))
     except (discord.Forbidden, discord.HTTPException):
-        if rep_msg is not None:
-            try:
-                await rep_msg.delete()
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                pass
         await db.run(db.execute, "DELETE FROM academy_reports WHERE id=?", (rid,))
-        raise modules.ValidationError("У бота нет прав писать в канал отчётов или проверки")
-    await db.run(db.execute, "UPDATE academy_reports SET report_channel_id=?, report_message_id=?, "
-                             "review_channel_id=?, review_message_id=? WHERE id=?",
-                 (rep_ch.id, rep_msg.id, rev_ch.id, rev_msg.id, rid))
+        raise modules.ValidationError("У бота нет прав писать в канал проверки")
+    await db.run(db.execute, "UPDATE academy_reports SET review_channel_id=?, review_message_id=? WHERE id=?",
+                 (rev_ch.id, rev_msg.id, rid))
     return rid
 
 
@@ -457,7 +450,8 @@ class ReportModal(ui.Modal):
             rid = await submit_report(interaction.guild, interaction.user, task, links, self.comment.value.strip() or None)
         except modules.ValidationError as exc:
             return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
-        await interaction.followup.send(f"✅ Отчёт #{rid} отправлен на проверку", ephemeral=True)
+        await interaction.followup.send(f"✅ Отчёт #{rid} отправлен на проверку. Его видят только проверяющие, "
+                                        f"статус — в кнопке «Мои баллы».", ephemeral=True)
 
 
 class TaskSelect(ui.Select):
@@ -539,22 +533,30 @@ class PanelView(ui.View):
 
 # ── проверка ────────────────────────────────────────────────────────────────
 
-async def _edit_report_messages(guild: discord.Guild, row: dict) -> None:
-    """После решения: в канале отчётов — показать статус, из канала проверки — убрать отчёт."""
-    mention = f"<@{row['user_id']}>"
-    for ch_id, msg_id, remove in ((row["report_channel_id"], row["report_message_id"], False),
-                                  (row["review_channel_id"], row["review_message_id"], True)):
-        ch = guild.get_channel(ch_id) if ch_id else None
-        if ch is None or not msg_id:
-            continue
-        try:
-            msg = await ch.fetch_message(msg_id)
-            if remove:
-                await msg.delete()
-            else:
-                await msg.edit(embed=build_report_embed(row, mention), view=None)
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            pass
+async def _delete_message(guild: discord.Guild, ch_id, msg_id) -> None:
+    ch = guild.get_channel(ch_id) if ch_id else None
+    if ch is None or not msg_id:
+        return
+    try:
+        await (await ch.fetch_message(msg_id)).delete()
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        pass
+
+
+async def _remove_report_messages(guild: discord.Guild, row: dict) -> None:
+    """После решения отчёт пропадает отовсюду; участник узнаёт итог в ЛС и в «Мои баллы»."""
+    await _delete_message(guild, row["report_channel_id"], row["report_message_id"])
+    await _delete_message(guild, row["review_channel_id"], row["review_message_id"])
+
+
+async def remove_public_copies(guild: discord.Guild) -> int:
+    """Убрать из общего канала отчётов копии, которые писали старые версии бота."""
+    rows = await db.run(db.query, "SELECT id, report_channel_id, report_message_id FROM academy_reports "
+                                  "WHERE guild_id=? AND report_message_id IS NOT NULL", (guild.id,))
+    for r in rows:
+        await _delete_message(guild, r["report_channel_id"], r["report_message_id"])
+        await db.run(db.execute, "UPDATE academy_reports SET report_channel_id=NULL, report_message_id=NULL WHERE id=?", (r["id"],))
+    return len(rows)
 
 
 async def after_points(guild: discord.Guild, user_id: int, before: int, after: int) -> bool:
@@ -579,7 +581,7 @@ async def after_points(guild: discord.Guild, user_id: int, before: int, after: i
 
 async def review(guild: discord.Guild, report_id: int, status: str, reviewer, reason: str | None = None) -> dict:
     row, before, after = await db.run(decide, report_id, status, reviewer, reason)
-    await _edit_report_messages(guild, row)
+    await _remove_report_messages(guild, row)
     cfg = modules.get_config(guild.id, "academy")
     member = guild.get_member(row["user_id"])
     if member is not None and cfg["dm_notify"]:
@@ -668,6 +670,13 @@ class Academy(commands.Cog):
     async def cog_load(self):
         self.bot.add_view(PanelView())
         self.bot.add_dynamic_items(ApproveButton, RejectButton)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        for guild in self.bot.guilds:
+            n = await remove_public_copies(guild)
+            if n:
+                print(f"OK: academy: убрано {n} отчётов из общего канала ({guild.name})")
 
 
 # ── сайт: таблицы и действия ────────────────────────────────────────────────

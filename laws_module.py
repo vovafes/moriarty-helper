@@ -37,6 +37,7 @@ from pathlib import Path
 import discord
 from discord import app_commands
 
+import complaints
 import events_feed
 import forum_auth
 import llm_keys
@@ -56,10 +57,12 @@ GROQ_MODELS = {
     "openai/gpt-oss-20b",
 }
 GEMINI_HOST = "https://generativelanguage.googleapis.com/v1beta"
-GEMINI_MODELS = {"gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.8-flash"}
+GEMINI_MODELS = {"gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.8-flash",
+                 "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"}
 # После выбранной модели пробуем эти (по порядку), если она перегружена (503/429/5xx) или не успела.
 # gemini-2.5-flash у Google сейчас отвечает лёгкой моделью: ~5 с вместо 15–60, качество приличное.
-GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-2.5-flash"]
+# Лёгкие (lite) — последний рубеж: на бесплатном ключе бывает, что перегружены сразу обе основные.
+GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
 GEMINI_TIMEOUT = 25          # на одну модель (обычно 11–16 с); дольше — значит перегружена, берём следующую
 GEMINI_MAX_OUTPUT = 8192     # вместе с «мышлением» модели
 ALLOWED_MODELS = GEMINI_MODELS | OLLAMA_MODELS | GROQ_MODELS
@@ -146,6 +149,7 @@ _PROMPT_RULES = (
     "предлагай. Статус «На рассмотрении» — предупреди, что МП могут не одобрить. Если блок говорит, "
     "что форум требует вход или недоступен — так и скажи, НЕ утверждай, что мероприятий нет.\n"
     "• Вопрос не про законы и не про игру — коротко: «Это вне моей базы»."
+    + complaints.PROMPT_RULE
 )
 
 # Для запасных провайдеров (без полных кодексов) и как начало инструкции Gemini.
@@ -680,16 +684,21 @@ def gemini_keys() -> list[str]:
     return out
 
 
-def _gemini_payload(messages: list[dict], model: str, max_output: int = GEMINI_MAX_OUTPUT) -> dict:
+def _gemini_payload(messages: list[dict], model: str, max_output: int = GEMINI_MAX_OUTPUT,
+                    schema: dict | None = None) -> dict:
+    """schema — схема ответа (OpenAPI-подмножество Gemini): модель вернёт строго такой JSON."""
     system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
     contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
                 for m in messages if m["role"] != "system"]
     # 2.5 задаёт «мышление» бюджетом токенов, 3.x — уровнем; low хватает для разбора по готовым текстам
     thinking = {"thinkingBudget": 1024} if model.startswith("gemini-2.5") else {"thinkingLevel": "low"}
+    config = {"temperature": 0.6, "maxOutputTokens": max_output, "thinkingConfig": thinking}
+    if schema:
+        config.update(responseMimeType="application/json", responseSchema=schema, temperature=0.3)
     return {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": contents,
-        "generationConfig": {"temperature": 0.6, "maxOutputTokens": max_output, "thinkingConfig": thinking},
+        "generationConfig": config,
         # ролевая игра про преступления и полицию — не повод для блокировки
         "safetySettings": [{"category": c, "threshold": "BLOCK_ONLY_HIGH"} for c in (
             "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
@@ -733,7 +742,8 @@ def _gemini_answer(data: dict) -> tuple[str, dict]:
     }
 
 
-async def _ask_gemini(messages: list[dict], model: str) -> tuple[str, dict | None, dict, str]:
+async def _ask_gemini(messages: list[dict], model: str,
+                      schema: dict | None = None) -> tuple[str, dict | None, dict, str]:
     """
     Пробует выбранную модель, потом GEMINI_FALLBACKS. Перегрузка (503/500/504) и таймаут — сразу
     следующая модель; лимит ключа (429) — следующий ключ той же модели. Возвращает и модель, ответившую на деле.
@@ -744,7 +754,7 @@ async def _ask_gemini(messages: list[dict], model: str) -> tuple[str, dict | Non
     chain = [model] + [m for m in GEMINI_FALLBACKS if m != model]
     errors = []
     for m in chain:
-        payload = _gemini_payload(messages, m)
+        payload = _gemini_payload(messages, m, schema=schema)
         for key in keys:
             try:
                 data = await gemini_generate(key, m, payload)
@@ -958,6 +968,7 @@ def _embed_batches(embeds: list[discord.Embed]) -> list[list[discord.Embed]]:
 def setup_laws(bot) -> None:
     """Регистрирует обработчик упоминаний и slash-команды."""
     tree = bot.tree
+    complaints.setup(bot)
 
     @bot.listen("on_message")
     async def on_message_laws(message: discord.Message):
@@ -1008,10 +1019,14 @@ def setup_laws(bot) -> None:
             track_usage(usage["input_tokens"], usage["output_tokens"], headers, model,
                         usage.get("cached_tokens", 0))
 
+        answer, venues = complaints.extract_marker(answer)
         batches = _embed_batches(_answer_embeds(question, answer, chunks, model, events=bool(events_block)))
-        reply = await message.reply(embeds=batches[0], mention_author=False)
-        for batch in batches[1:]:
-            reply = await reply.reply(embeds=batch, mention_author=False)
+        # кнопки «составить иск/жалобу» — под последней карточкой ответа
+        view = complaints.buttons_view(venues, message.author.id, message.id)
+        reply = message
+        for i, batch in enumerate(batches):
+            extra = {"view": view} if view and i == len(batches) - 1 else {}
+            reply = await reply.reply(embeds=batch, mention_author=False, **extra)
 
     @tree.command(name="токены", description="Расход токенов и статус лимитов ассистента")
     async def tokens_cmd(interaction: discord.Interaction):
@@ -1139,5 +1154,6 @@ def setup_laws(bot) -> None:
             await interaction.followup.send(f"❌ {e}", ephemeral=True)
             return
         track_usage(usage["input_tokens"], usage["output_tokens"], headers, model, usage.get("cached_tokens", 0))
+        answer, _ = complaints.extract_marker(answer)
         for batch in _embed_batches(_answer_embeds(вопрос, answer, chunks, model, events=bool(events_block))):
             await interaction.followup.send(embeds=batch, ephemeral=True)

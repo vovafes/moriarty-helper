@@ -1,7 +1,7 @@
 # Maze Bank Arena
 
 - **URL**: https://wiki.gta5rp.com/docs/activities/maze-bank-arena
-- **Скрейп**: 2026-11-09T12:25:08
+- **Скрейп**: 2026-12-11T15:59:38
 - **Чанков**: 6
 
 ---

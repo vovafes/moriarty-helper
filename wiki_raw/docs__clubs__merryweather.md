@@ -1,7 +1,7 @@
 # Merryweather
 
 - **URL**: https://wiki.gta5rp.com/docs/clubs/merryweather
-- **Скрейп**: 2026-11-09T12:25:37
+- **Скрейп**: 2026-12-11T16:00:05
 - **Чанков**: 4
 
 ---

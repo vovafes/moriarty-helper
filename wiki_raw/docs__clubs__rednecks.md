@@ -1,7 +1,7 @@
 # Rednecks
 
 - **URL**: https://wiki.gta5rp.com/docs/clubs/rednecks
-- **Скрейп**: 2026-11-09T12:25:20
+- **Скрейп**: 2026-12-11T15:59:49
 - **Чанков**: 5
 
 ---

@@ -1,7 +1,7 @@
 # Epsilon Program
 
 - **URL**: https://wiki.gta5rp.com/docs/clubs/epsilon
-- **Скрейп**: 2026-11-09T12:25:30
+- **Скрейп**: 2026-12-11T15:59:59
 - **Чанков**: 6
 
 ---

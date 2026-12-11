@@ -1,7 +1,7 @@
 # Los Santos Customs
 
 - **URL**: https://wiki.gta5rp.com/docs/businesses/los-santos-customs
-- **Скрейп**: 2026-11-09T12:25:52
+- **Скрейп**: 2026-12-11T16:00:21
 - **Чанков**: 2
 
 ---

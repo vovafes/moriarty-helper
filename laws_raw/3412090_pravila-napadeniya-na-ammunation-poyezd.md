@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3412090
 - **URL**: https://forum.gta5rp.com/threads/pravila-napadeniya-na-ammunation-poyezd.3412090/#post-10016737
-- **Скрейп**: 2026-11-09T12:22:57
+- **Скрейп**: 2026-12-11T15:55:20
 - **Чанков**: 26
 - **Длина текста**: 5844 символов
 

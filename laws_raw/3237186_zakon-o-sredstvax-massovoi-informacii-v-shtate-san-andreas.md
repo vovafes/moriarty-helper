@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237186
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-sredstvax-massovoi-informacii-v-shtate-san-andreas.3237186/#post-8856158
-- **Скрейп**: 2026-11-09T12:22:21
+- **Скрейп**: 2026-12-11T15:55:02
 - **Чанков**: 35
 - **Длина текста**: 22115 символов
 

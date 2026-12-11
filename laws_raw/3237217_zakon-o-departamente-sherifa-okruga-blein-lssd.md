@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237217
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-departamente-sherifa-okruga-blein-lssd.3237217/#post-8856220
-- **Скрейп**: 2026-11-09T12:22:15
+- **Скрейп**: 2026-12-11T15:54:56
 - **Чанков**: 28
 - **Длина текста**: 16785 символов
 

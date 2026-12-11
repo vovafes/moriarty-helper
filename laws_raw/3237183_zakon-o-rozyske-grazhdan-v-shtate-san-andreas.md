@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237183
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-rozyske-grazhdan-v-shtate-san-andreas.3237183/#post-8856152
-- **Скрейп**: 2026-11-09T12:22:24
+- **Скрейп**: 2026-12-11T15:55:06
 - **Чанков**: 24
 - **Длина текста**: 18371 символов
 

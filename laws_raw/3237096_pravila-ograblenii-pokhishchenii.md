@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237096
 - **URL**: https://forum.gta5rp.com/threads/pravila-ograblenii-pokhishchenii.3237096/#post-8855936
-- **Скрейп**: 2026-11-09T12:23:24
+- **Скрейп**: 2026-12-11T15:55:47
 - **Чанков**: 6
 - **Длина текста**: 3408 символов
 

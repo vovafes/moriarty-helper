@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3404104
 - **URL**: https://forum.gta5rp.com/threads/polozheniye-o-vneshnem-vide-gos-sotrudnikov.3404104/#post-9954812
-- **Скрейп**: 2026-11-09T12:23:10
+- **Скрейп**: 2026-12-11T15:55:34
 - **Чанков**: 7
 - **Длина текста**: 2567 символов
 

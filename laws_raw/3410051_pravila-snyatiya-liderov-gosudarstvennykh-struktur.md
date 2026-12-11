@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3410051
 - **URL**: https://forum.gta5rp.com/threads/pravila-snyatiya-liderov-gosudarstvennykh-struktur.3410051/#post-10001407
-- **Скрейп**: 2026-11-09T12:23:06
+- **Скрейп**: 2026-12-11T15:55:30
 - **Чанков**: 6
 - **Длина текста**: 2155 символов
 

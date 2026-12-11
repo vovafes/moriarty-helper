@@ -225,7 +225,8 @@ def _extract_subforums(html: str) -> list[str]:
     return urls
 
 
-THREAD_LINK_RE = re.compile(r"^/threads/([a-z0-9-]+)\.(\d+)/$")
+# у непрочитанных тем ссылка ведёт на …/unread, у части — на …/latest или …/post-N
+THREAD_LINK_RE = re.compile(r"^/threads/([a-z0-9-]+)\.(\d+)/(?:unread|latest|post-\d+)?$")
 
 
 def _extract_threads(html: str) -> list[tuple[int, str, str]]:

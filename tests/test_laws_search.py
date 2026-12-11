@@ -56,3 +56,13 @@ assert L._ref_label("Дорожный кодекс (ПДД)", "Статья 31")
 assert L._ref_label("Правила и обязанности лидеров", "17.1") == "п. 17.1"
 assert L._ref_label("Закон «О СМИ»", "(преамбула)") == "Закон «О СМИ» — (преамбула)"
 print("laws search tests OK")
+
+
+# Ссылка на непрочитанную тему ведёт на …/unread: такие темы обход раньше терял (и удалял из базы)
+import update_laws as U  # noqa: E402
+
+assert U.THREAD_LINK_RE.match("/threads/obshchiye-pravila-proyekta.3414615/unread")
+assert U.THREAD_LINK_RE.match("/threads/pravila-reidov.3410054/post-10139768")
+assert U.THREAD_LINK_RE.match("/threads/pravila-foruma.3413472/")
+assert not U.THREAD_LINK_RE.match("/threads/pravila-foruma.3413472/page-2")
+print("thread links: OK")

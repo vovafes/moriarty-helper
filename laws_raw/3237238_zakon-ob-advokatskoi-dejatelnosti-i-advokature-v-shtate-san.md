@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237238
 - **URL**: https://forum.gta5rp.com/threads/zakon-ob-advokatskoi-dejatelnosti-i-advokature-v-shtate-san-andreas.3237238/#post-8856264
-- **Скрейп**: 2026-11-09T12:22:06
+- **Скрейп**: 2026-12-11T15:54:46
 - **Чанков**: 22
 - **Длина текста**: 21685 символов
 

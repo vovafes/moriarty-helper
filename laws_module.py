@@ -41,6 +41,7 @@ import complaints
 import events_feed
 import forum_auth
 import llm_keys
+import macros
 
 FORUM_LAWS_URL = "https://forum.gta5rp.com/forums/zakonodatelnaja-baza.1732/"
 DB_FILE = "laws.sqlite"
@@ -150,6 +151,7 @@ _PROMPT_RULES = (
     "что форум требует вход или недоступен — так и скажи, НЕ утверждай, что мероприятий нет.\n"
     "• Вопрос не про законы и не про игру — коротко: «Это вне моей базы»."
     + complaints.PROMPT_RULE
+    + macros.PROMPT_RULE
 )
 
 # Для запасных провайдеров (без полных кодексов) и как начало инструкции Gemini.
@@ -825,6 +827,11 @@ async def ask_llm(question: str, chunks: list[dict], model: str,
 # Discord-обработчики
 # ──────────────────────────────────────────────────────────────
 
+def _join_blocks(*blocks: str | None) -> str | None:
+    """Дополнительные блоки для модели (мероприятия, расшифрованный макрос) — одним текстом."""
+    return "\n\n".join(b for b in blocks if b) or None
+
+
 def _has_access(member: discord.Member, role_id: int | None) -> bool:
     """Доступ есть у админа сервера + у заданной роли."""
     if member.guild_permissions.administrator:
@@ -989,6 +996,8 @@ def setup_laws(bot) -> None:
             return  # тихо игнорируем — упоминания бота не должны спамить
 
         question = _strip_mention(message.content, bot.user.id)
+        # коды макросов расшифровывает бот: в вопросе остаётся название, шаги идут модели отдельным блоком
+        question, macro_block = macros.replace_codes(question)
         if len(question) < 3:
             return
         if len(question) > MAX_QUESTION_LEN:
@@ -1002,7 +1011,7 @@ def setup_laws(bot) -> None:
                 await message.reply(f"❌ Ошибка поиска в базе: `{e}`")
                 return
 
-            if not chunks and not events_block:
+            if not chunks and not events_block and not macro_block and not macros.is_request(question):
                 await message.reply(
                     "📖 В базе законов и вики я ничего не нашёл по этому вопросу. "
                     "Попробуй переформулировать или проверь, обновлена ли база "
@@ -1011,7 +1020,8 @@ def setup_laws(bot) -> None:
                 return
 
             try:
-                answer, headers, usage, model = await ask_llm(question, chunks, model, events_block)
+                answer, headers, usage, model = await ask_llm(
+                    question, chunks, model, _join_blocks(events_block, macro_block))
             except Exception as e:
                 await message.reply(f"❌ ИИ недоступен: `{e}`")
                 return
@@ -1019,14 +1029,22 @@ def setup_laws(bot) -> None:
             track_usage(usage["input_tokens"], usage["output_tokens"], headers, model,
                         usage.get("cached_tokens", 0))
 
+        answer, found = macros.extract(answer)
         answer, venues = complaints.extract_marker(answer)
-        batches = _embed_batches(_answer_embeds(question, answer, chunks, model, events=bool(events_block)))
         # кнопки «составить иск/жалобу» — под последней карточкой ответа
         view = complaints.buttons_view(venues, message.author.id, message.id)
         reply = message
-        for i, batch in enumerate(batches):
-            extra = {"view": view} if view and i == len(batches) - 1 else {}
-            reply = await reply.reply(embeds=batch, mention_author=False, **extra)
+        if answer or not found:
+            batches = _embed_batches(_answer_embeds(question, answer, chunks, model,
+                                                    events=bool(events_block)))
+            for i, batch in enumerate(batches):
+                extra = {"view": view} if view and i == len(batches) - 1 else {}
+                reply = await reply.reply(embeds=batch, mention_author=False, **extra)
+        # макросы: сверху — как они выглядят, следующим сообщением — код для игры
+        for m in found:
+            for batch in _embed_batches(macros.preview_embeds(m, _split_answer)):
+                reply = await reply.reply(embeds=batch, mention_author=False)
+            await reply.reply(mention_author=False, **macros.code_message(m))
 
     @tree.command(name="токены", description="Расход токенов и статус лимитов ассистента")
     async def tokens_cmd(interaction: discord.Interaction):
@@ -1144,16 +1162,24 @@ def setup_laws(bot) -> None:
         cfg = load_config().get(str(interaction.guild_id), {})
         model = cfg.get("model", DEFAULT_MODEL)
         await interaction.response.defer(ephemeral=True)
+        вопрос, macro_block = macros.replace_codes(вопрос)
         chunks, events_block = await prepare_context(вопрос)
-        if not chunks and not events_block:
+        if not chunks and not events_block and not macro_block and not macros.is_request(вопрос):
             await interaction.followup.send("📖 В базе ничего не нашёл.", ephemeral=True)
             return
         try:
-            answer, headers, usage, model = await ask_llm(вопрос, chunks, model, events_block)
+            answer, headers, usage, model = await ask_llm(
+                вопрос, chunks, model, _join_blocks(events_block, macro_block))
         except Exception as e:
             await interaction.followup.send(f"❌ {e}", ephemeral=True)
             return
         track_usage(usage["input_tokens"], usage["output_tokens"], headers, model, usage.get("cached_tokens", 0))
+        answer, found = macros.extract(answer)
         answer, _ = complaints.extract_marker(answer)
-        for batch in _embed_batches(_answer_embeds(вопрос, answer, chunks, model, events=bool(events_block))):
-            await interaction.followup.send(embeds=batch, ephemeral=True)
+        if answer or not found:
+            for batch in _embed_batches(_answer_embeds(вопрос, answer, chunks, model, events=bool(events_block))):
+                await interaction.followup.send(embeds=batch, ephemeral=True)
+        for m in found:
+            for batch in _embed_batches(macros.preview_embeds(m, _split_answer)):
+                await interaction.followup.send(embeds=batch, ephemeral=True)
+            await interaction.followup.send(ephemeral=True, **macros.code_message(m))

@@ -5,6 +5,7 @@ from datetime import datetime
 import discord
 
 from core import voice_hold
+from core import modules as core_modules
 import pvp_module
 from discord import ui
 from legacy.app import bot, tree
@@ -251,6 +252,22 @@ def _channels_list(guild: discord.Guild, ids: list) -> str:
     return "\n".join(parts) if parts else "*нет*"
 
 
+def _academy():
+    """modules.academy грузится как extension (load_extension создаёт свой объект модуля) —
+    берём его лениво, чтобы работать с тем же объектом, что и бот."""
+    from modules import academy
+    return academy
+
+
+def _academy_cfg(gid: int) -> dict:
+    _academy()
+    return core_modules.get_config(gid, "academy")
+
+
+def _academy_roles_str(ids: list, fallback: str) -> str:
+    return ", ".join(f"<@&{r}>" for r in ids) if ids else f"*{fallback}*"
+
+
 def build_cfg_main_embed(guild: discord.Guild) -> discord.Embed:
     gid = guild.id
     wr  = warn_roles.get(gid, {})
@@ -323,6 +340,13 @@ def build_cfg_main_embed(guild: discord.Guild) -> discord.Embed:
     e.add_field(name="⚔️ PvP-события", value=(
         f"Канал: {_cs(guild, pvg.get('channel_id'))}\n"
         f"Включено: **{pvp_on}/{len(pvp_module.EVENTS)}**"
+    ), inline=True)
+    ac = _academy_cfg(gid)
+    e.add_field(name="🎓 Академия", value=(
+        f"Модуль: {'✅ вкл' if ac['enabled'] else '⚠️ выкл'}\n"
+        f"Отчёты: {_cs(guild, ac['reports_channel'])}\n"
+        f"Проверка: {_cs(guild, ac['review_channel'])}\n"
+        f"Заданий: **{len(_academy()._tasks(ac))}** · Порог: **{ac['threshold'] or 'нет'}**"
     ), inline=True)
     e.set_footer(text="MORIARTY • Настройки сервера", icon_url=_footer(guild.id))
     return e
@@ -474,6 +498,35 @@ def build_cfg_category_embed(guild: discord.Guild, category: str) -> discord.Emb
             status = "🟢 вкл" if pvg["events"].get(key, True) else "🔴 выкл"
             lines.append(f"{meta['label']} · {status} — {', '.join(meta['times'])} МСК")
         e.description = "\n".join(lines)
+    elif category == "academy":
+        ac = _academy_cfg(gid)
+        aca = _academy()
+        tasks = aca._tasks(ac)
+        panel = aca.get_panel(gid)
+        task_lines = "\n".join(f"{i}. {t['name']} — {t['points']} {aca.plural_points(t['points'])}"
+                                for i, t in enumerate(tasks, 1)) or "*нет — добавь кнопкой «➕ Задание»*"
+        e.title = "🎓 Академия"
+        e.description = (
+            f"**Модуль:** {'✅ включён' if ac['enabled'] else '⚠️ выключен'}\n"
+            f"**Канал отчётов:** {_cs(guild, ac['reports_channel'])}\n"
+            f"**Канал проверки:** {_cs(guild, ac['review_channel'])}\n"
+            f"**Кто сдаёт:** {_academy_roles_str(ac['submit_roles'], 'роль академии из «Состава семьи»')}\n"
+            f"**Кто проверяет:** {_academy_roles_str(ac['reviewer_roles'], 'роль тикет-менеджера')}\n"
+            f"**Пинг о пороге:** {_academy_roles_str(ac['threshold_ping_roles'], 'те, кто проверяет')}\n"
+            f"**Порог перевода:** {ac['threshold'] or '*не задан (не уведомлять)*'}\n"
+            f"**Панель:** {_cs(guild, panel['channel_id']) if panel else '⚠️ *не опубликована*'}\n"
+            f"**Картинка панели:** {'✅' if ac['panel_image'] else '⚠️ нет'}\n\n"
+            f"**Задания ({len(tasks)}/25):**\n" + task_lines
+        )[:4000]
+    elif category == "academy_roles":
+        ac = _academy_cfg(gid)
+        e.title = "🎓 Академия — роли"
+        e.description = (
+            f"**Кто сдаёт отчёты:** {_academy_roles_str(ac['submit_roles'], 'роль академии из «Состава семьи»')}\n"
+            f"**Кто проверяет:** {_academy_roles_str(ac['reviewer_roles'], 'роль тикет-менеджера')}\n"
+            f"**Кого пинговать о пороге:** {_academy_roles_str(ac['threshold_ping_roles'], 'те, кто проверяет')}\n\n"
+            f"*Админы бота могут сдавать и проверять всегда. «✖ Сбросить» — вернуть значение по умолчанию.*"
+        )
     return e
 
 
@@ -492,8 +545,17 @@ CFG_CATEGORY_PAGES = [
         discord.SelectOption(label="💾 Бэкапы",         value="backup",  description="Канал, файлы и период автобэкапа"),
         discord.SelectOption(label="🎙 Войс-присутствие", value="voice_presence", description="Бот всегда сидит в голосовом канале"),
         discord.SelectOption(label="⚔️ PvP-события",    value="pvp",     description="AirDrop, чёрный рынок, война за граффити"),
+        discord.SelectOption(label="🎓 Академия", value="academy", description="Каналы, роли, задания, порог, панель"),
     ],
 ]
+
+
+def _cfg_page_for_cat(cat: str) -> int:
+    """На какой странице CFG_CATEGORY_PAGES лежит категория — чтобы кнопка «Назад» возвращала на верную страницу."""
+    for i, options in enumerate(CFG_CATEGORY_PAGES, start=1):
+        if any(o.value == cat for o in options):
+            return i
+    return 1
 
 
 class CfgCategorySelect(ui.Select):
@@ -1208,6 +1270,241 @@ class _CfgPvpView(ui.View):
         self.add_item(_CfgPvpRolePicker(row=3))
 
 
+# ── Академия (настройки модуля modules/academy.py, общее хранилище с сайтом) ──
+
+async def _academy_save(inter: discord.Interaction, patch: dict, done_text: str,
+                        orig_message: discord.Message | None = None, cat: str = "academy"):
+    """Все изменения академии — только через set_config (on_save сам обновит панель)."""
+    try:
+        core_modules.set_config(inter.guild_id, "academy", patch, user_id=inter.user.id, user_name=str(inter.user))
+    except core_modules.ValidationError as exc:
+        return await inter.response.send_message(f"❌ {exc}", ephemeral=True)
+    await inter.response.send_message(f"✅ {done_text}", ephemeral=True)
+    try:
+        await (orig_message or inter.message).edit(embed=build_cfg_category_embed(inter.guild, cat),
+                                                   view=_cfg_make_view(inter.guild, cat))
+    except discord.HTTPException:
+        pass
+
+
+class _AcademyTaskModal(ui.Modal):
+    """Новое задание (task=None) или правка существующего."""
+    def __init__(self, orig_message: discord.Message, task: dict | None = None):
+        super().__init__(title="✏️ Изменить задание" if task else "➕ Новое задание")
+        self._orig_msg = orig_message
+        self._old_name = task["name"] if task else None
+        task = task or {}
+        self.t_name = ui.TextInput(label="Название", default=task.get("name", ""), max_length=100)
+        self.t_points = ui.TextInput(label="Баллы", default=str(task.get("points", 1)), max_length=6)
+        self.t_desc = ui.TextInput(label="Описание", default=task.get("description", ""), style=discord.TextStyle.paragraph,
+                                   required=False, max_length=500)
+        self.t_url = ui.TextInput(label="Ссылка на пример", default=task.get("example_url", ""), required=False,
+                                  max_length=500, placeholder="https://...")
+        for item in (self.t_name, self.t_points, self.t_desc, self.t_url):
+            self.add_item(item)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        name = self.t_name.value.strip()
+        url = self.t_url.value.strip()
+        try:
+            points = int(self.t_points.value.strip())
+            if not 1 <= points <= 100000:
+                raise ValueError
+        except ValueError:
+            return await interaction.response.send_message("❌ Баллы — целое число от 1 до 100000.", ephemeral=True)
+        if not name:
+            return await interaction.response.send_message("❌ Название не может быть пустым.", ephemeral=True)
+        if url and not url.startswith(("http://", "https://")):
+            return await interaction.response.send_message("❌ Пример — ссылка, начинается с http:// или https://", ephemeral=True)
+        tasks = list(_academy_cfg(interaction.guild_id)["tasks"] or [])
+        item = {"name": name, "points": points, "description": self.t_desc.value.strip(), "example_url": url}
+        if any(t.get("name") == name for t in tasks) and name != self._old_name:
+            return await interaction.response.send_message("❌ Задание с таким названием уже есть.", ephemeral=True)
+        if self._old_name is None:
+            tasks.append(item)
+        else:
+            idx = next((i for i, t in enumerate(tasks) if t.get("name") == self._old_name), None)
+            if idx is None:
+                return await interaction.response.send_message("❌ Это задание уже удалено.", ephemeral=True)
+            tasks[idx] = item
+        await _academy_save(interaction, {"tasks": tasks}, f"Задание «{name}» сохранено.", self._orig_msg)
+
+
+class _AcademyNumberModal(ui.Modal, title="🎯 Порог перевода"):
+    amount = ui.TextInput(label="Баллов для перевода (0 — не уведомлять)", max_length=8)
+
+    def __init__(self, orig_message: discord.Message, current: int):
+        super().__init__()
+        self._orig_msg = orig_message
+        self.amount.default = str(current or 0)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        try:
+            n = int(self.amount.value.strip())
+        except ValueError:
+            return await interaction.response.send_message("❌ Введи целое число.", ephemeral=True)
+        await _academy_save(interaction, {"threshold": n}, f"Порог: **{n}**.", self._orig_msg)
+
+
+class _AcademyPanelModal(ui.Modal, title="📝 Панель академии"):
+    text = ui.TextInput(label="Текст панели", style=discord.TextStyle.paragraph, required=False, max_length=4000)
+    image = ui.TextInput(label="Картинка панели (ссылка)", required=False, max_length=500, placeholder="https://...")
+
+    def __init__(self, orig_message: discord.Message, cfg: dict):
+        super().__init__()
+        self._orig_msg = orig_message
+        self.text.default = cfg["panel_text"] or ""
+        self.image.default = cfg["panel_image"] or ""
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await _academy_save(interaction, {"panel_text": self.text.value.strip(), "panel_image": self.image.value.strip()},
+                            "Текст и картинка панели сохранены.", self._orig_msg)
+
+
+class _AcademyTaskPickSelect(ui.Select):
+    """Выбор задания для правки (mode="edit") или удаления (mode="delete")."""
+    def __init__(self, tasks: list, mode: str, orig_message: discord.Message):
+        self._tasks = tasks[:25]
+        self._mode = mode
+        self._orig_msg = orig_message
+        aca = _academy()
+        options = [discord.SelectOption(label=t["name"][:100], value=str(i),
+                                        description=f"{t['points']} {aca.plural_points(t['points'])}"[:100])
+                   for i, t in enumerate(self._tasks)]
+        super().__init__(placeholder="Выбери задание…" if mode == "edit" else "🗑 Какое задание удалить…", options=options)
+
+    async def callback(self, interaction: discord.Interaction):
+        task = self._tasks[int(self.values[0])]
+        if self._mode == "edit":
+            return await interaction.response.send_modal(_AcademyTaskModal(self._orig_msg, task))
+        current = list(_academy_cfg(interaction.guild_id)["tasks"] or [])
+        left = [t for t in current if t.get("name") != task["name"]]
+        if len(left) == len(current):
+            return await interaction.response.send_message("❌ Это задание уже удалено.", ephemeral=True)
+        await _academy_save(interaction, {"tasks": left}, f"Задание «{task['name']}» удалено.", self._orig_msg)
+
+
+class _AcademyChannelPicker(ui.ChannelSelect):
+    def __init__(self, key: str, row: int, placeholder: str):
+        super().__init__(placeholder=placeholder, channel_types=[discord.ChannelType.text], row=row)
+        self._key = key
+
+    async def callback(self, interaction: discord.Interaction):
+        ch = self.values[0]
+        await _academy_save(interaction, {self._key: ch.id}, f"Сохранено: {ch.mention}")
+
+
+class _AcademyRolesPicker(ui.RoleSelect):
+    def __init__(self, key: str, row: int, placeholder: str):
+        super().__init__(placeholder=placeholder, min_values=1, max_values=25, row=row)
+        self._key = key
+
+    async def callback(self, interaction: discord.Interaction):
+        await _academy_save(interaction, {self._key: [r.id for r in self.values]},
+                            "Сохранено: " + ", ".join(r.mention for r in self.values), cat="academy_roles")
+
+
+class AcademyCfgView(ui.View):
+    def __init__(self, guild: discord.Guild):
+        super().__init__(timeout=300)
+        cfg = _academy_cfg(guild.id)
+        tasks = _academy()._tasks(cfg)
+
+        back = _cfg_btn("◀ Назад", row=0)
+        async def _back(inter): await inter.response.edit_message(embed=build_cfg_main_embed(inter.guild), view=CfgMainView(page=_cfg_page_for_cat("academy")))
+        back.callback = _back
+        self.add_item(back)
+
+        btn_toggle = _cfg_btn("✅ Модуль включён" if cfg["enabled"] else "⛔ Модуль выключен",
+                              style=discord.ButtonStyle.success if cfg["enabled"] else discord.ButtonStyle.danger, row=0)
+        async def _toggle(inter):
+            on = not _academy_cfg(inter.guild_id)["enabled"]
+            await _academy_save(inter, {"enabled": on}, "Академия включена." if on else "Академия выключена.")
+        btn_toggle.callback = _toggle
+        self.add_item(btn_toggle)
+
+        btn_roles = _cfg_btn("👥 Роли →", row=0)
+        async def _roles(inter):
+            await inter.response.edit_message(embed=build_cfg_category_embed(inter.guild, "academy_roles"),
+                                              view=AcademyRolesCfgView(inter.guild))
+        btn_roles.callback = _roles
+        self.add_item(btn_roles)
+
+        btn_publish = _cfg_btn("📤 Опубликовать панель", style=discord.ButtonStyle.primary, row=0)
+        async def _publish(inter):
+            await inter.response.defer(ephemeral=True)
+            try:
+                text = await _academy().publish_panel(inter.guild)
+            except core_modules.ValidationError as exc:
+                return await inter.followup.send(f"❌ {exc}", ephemeral=True)
+            await inter.followup.send(f"✅ {text}", ephemeral=True)
+            try:
+                await inter.message.edit(embed=build_cfg_category_embed(inter.guild, "academy"), view=AcademyCfgView(inter.guild))
+            except discord.HTTPException:
+                pass
+        btn_publish.callback = _publish
+        self.add_item(btn_publish)
+
+        btn_add = _cfg_btn("➕ Задание", style=discord.ButtonStyle.success, row=1)
+        btn_add.disabled = len(cfg["tasks"] or []) >= 25
+        async def _add(inter): await inter.response.send_modal(_AcademyTaskModal(inter.message))
+        btn_add.callback = _add
+        self.add_item(btn_add)
+
+        btn_edit = _cfg_btn("✏️ Изменить задание", row=1)
+        btn_edit.disabled = not tasks
+        async def _edit(inter):
+            view = ui.View(timeout=300)
+            view.add_item(_AcademyTaskPickSelect(_academy()._tasks(_academy_cfg(inter.guild_id)), "edit", inter.message))
+            await inter.response.send_message("Какое задание изменить?", view=view, ephemeral=True)
+        btn_edit.callback = _edit
+        self.add_item(btn_edit)
+
+        btn_del = _cfg_btn("🗑 Удалить задание", style=discord.ButtonStyle.danger, row=1)
+        btn_del.disabled = not tasks
+        async def _del(inter):
+            view = ui.View(timeout=300)
+            view.add_item(_AcademyTaskPickSelect(_academy()._tasks(_academy_cfg(inter.guild_id)), "delete", inter.message))
+            await inter.response.send_message("Какое задание удалить?", view=view, ephemeral=True)
+        btn_del.callback = _del
+        self.add_item(btn_del)
+
+        btn_threshold = _cfg_btn("🎯 Порог", row=1)
+        async def _threshold(inter):
+            await inter.response.send_modal(_AcademyNumberModal(inter.message, _academy_cfg(inter.guild_id)["threshold"]))
+        btn_threshold.callback = _threshold
+        self.add_item(btn_threshold)
+
+        btn_panel = _cfg_btn("📝 Текст/картинка панели", row=1)
+        async def _panel(inter): await inter.response.send_modal(_AcademyPanelModal(inter.message, _academy_cfg(inter.guild_id)))
+        btn_panel.callback = _panel
+        self.add_item(btn_panel)
+
+        self.add_item(_AcademyChannelPicker("reports_channel", 2, "📥 Канал отчётов (панель и отчёты)"))
+        self.add_item(_AcademyChannelPicker("review_channel", 3, "🔎 Канал проверки (кнопки «Одобрить/Отклонить»)"))
+
+
+class AcademyRolesCfgView(ui.View):
+    def __init__(self, guild: discord.Guild):
+        super().__init__(timeout=300)
+        back = _cfg_btn("◀ Назад к академии", row=0)
+        async def _back(inter):
+            await inter.response.edit_message(embed=build_cfg_category_embed(inter.guild, "academy"), view=AcademyCfgView(inter.guild))
+        back.callback = _back
+        self.add_item(back)
+
+        self.add_item(_AcademyRolesPicker("submit_roles", 1, "📤 Кто сдаёт отчёты"))
+        self.add_item(_AcademyRolesPicker("reviewer_roles", 2, "🔎 Кто проверяет"))
+        self.add_item(_AcademyRolesPicker("threshold_ping_roles", 3, "🔔 Кого пинговать при достижении порога"))
+
+        for key, label in (("submit_roles", "сдают"), ("reviewer_roles", "проверяют"), ("threshold_ping_roles", "пинг порога")):
+            btn = _cfg_btn(f"✖ Сбросить: {label}", style=discord.ButtonStyle.danger, row=4)
+            async def _clear(inter, key=key, label=label):
+                await _academy_save(inter, {key: []}, f"Сброшено: {label}.", cat="academy_roles")
+            btn.callback = _clear
+            self.add_item(btn)
+
+
 def _cfg_make_view(guild: discord.Guild, cat: str) -> ui.View:
     if cat == "tickets":        return _CfgTicketsView(guild)
     if cat == "ticket_access":  return _CfgTicketAccessView(guild)
@@ -1224,6 +1521,8 @@ def _cfg_make_view(guild: discord.Guild, cat: str) -> ui.View:
     if cat == "backup":         return _CfgBackupView(guild)
     if cat == "voice_presence": return _CfgVoicePresenceView(guild)
     if cat == "pvp":            return _CfgPvpView(guild)
+    if cat == "academy":        return AcademyCfgView(guild)
+    if cat == "academy_roles":  return AcademyRolesCfgView(guild)
     return CfgMainView()
 
 

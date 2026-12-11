@@ -36,6 +36,7 @@ class Module:
     loader: Any = None       # fn(guild_id) -> dict of field values
     saver: Any = None        # fn(guild_id, cfg: dict) -> None   (must persist, e.g. save_data())
     toggleable: bool = True  # False -> no on/off switch (legacy features are always on)
+    on_save: Any = None      # fn(guild_id, cfg) после успешного set_config (синхронная; async-работу планирует сама)
 
 
 @dataclass
@@ -204,6 +205,11 @@ def set_config(guild_id: int, key: str, patch: dict, *, user_id: int | None = No
     logged = {k: ({"from": "•••", "to": "•••"} if by_key.get(k, {}).get("secret") else v)
               for k, v in changed.items()}
     db.audit(guild_id, user_id, user_name, key, "config_update", logged)
+    if m.on_save:
+        try:
+            m.on_save(guild_id, after)
+        except Exception as exc:   # хук модуля не должен ломать сохранение настроек
+            print(f"WARNING: on_save модуля {key} упал: {type(exc).__name__}: {exc}")
     return after
 
 

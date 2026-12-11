@@ -19,7 +19,7 @@ from discord import ui
 from discord.ext import commands
 
 from core import db, embeds, modules
-from legacy.state import admin_roles, extra_admin_roles, roster_settings, ticket_manager_roles
+from legacy.state import admin_roles, extra_admin_roles, roster_settings, ticket_manager_roles, ticket_ping_role
 
 db.register_schema("""
 CREATE TABLE IF NOT EXISTS academy_reports (
@@ -87,6 +87,8 @@ MODULE = modules.register(modules.Module(
          "help": "Пусто — роль академии из «Состава семьи». Админы могут всегда."},
         {"key": "reviewer_roles", "label": "Кто проверяет", "type": "roles", "default": [],
          "help": "Пусто — роль тикет-менеджера. Админы могут всегда."},
+        {"key": "review_ping_roles", "label": "Кого пинговать о новом отчёте", "type": "roles", "default": [],
+         "help": "Пусто — как в заявках в семью: роль для тега в тикетах, а если её нет — тикет-менеджер."},
         {"key": "tasks", "label": "Задания", "type": "rules", "max": 25, "default": [], "item_fields": [
             {"key": "name", "label": "Название", "type": "text", "default": ""},
             {"key": "points", "label": "Баллы", "type": "number", "min": 1, "max": 100000, "default": 1},
@@ -185,6 +187,14 @@ def _reviewer_role_ids(guild_id: int, cfg: dict) -> list[int]:
         return list(cfg["reviewer_roles"])
     tm = ticket_manager_roles.get(guild_id)
     return [tm] if tm else []
+
+
+def _review_ping_role_ids(guild_id: int, cfg: dict) -> list[int]:
+    """Кого тегать при новом отчёте. По умолчанию — как в заявках в семью (legacy/tickets.py)."""
+    if cfg.get("review_ping_roles"):
+        return list(cfg["review_ping_roles"])
+    rid = ticket_ping_role.get(guild_id) or ticket_manager_roles.get(guild_id)
+    return [rid] if rid else []
 
 
 def can_submit(member, cfg: dict) -> bool:
@@ -401,7 +411,10 @@ async def submit_report(guild: discord.Guild, member, task: dict, proofs: list[s
     rep_msg = None
     try:
         rep_msg = await rep_ch.send(embed=build_report_embed(row, member.mention))
-        rev_msg = await rev_ch.send(embed=build_report_embed(row, member.mention), view=ReviewView(rid))
+        ping_roles = [r for r in (guild.get_role(i) for i in _review_ping_role_ids(guild.id, cfg)) if r]
+        rev_msg = await rev_ch.send(content=" ".join(r.mention for r in ping_roles) or None,
+                                    embed=build_report_embed(row, member.mention), view=ReviewView(rid),
+                                    allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=ping_roles))
     except (discord.Forbidden, discord.HTTPException):
         if rep_msg is not None:
             try:
@@ -527,14 +540,19 @@ class PanelView(ui.View):
 # ── проверка ────────────────────────────────────────────────────────────────
 
 async def _edit_report_messages(guild: discord.Guild, row: dict) -> None:
+    """После решения: в канале отчётов — показать статус, из канала проверки — убрать отчёт."""
     mention = f"<@{row['user_id']}>"
-    for ch_id, msg_id in ((row["report_channel_id"], row["report_message_id"]), (row["review_channel_id"], row["review_message_id"])):
+    for ch_id, msg_id, remove in ((row["report_channel_id"], row["report_message_id"], False),
+                                  (row["review_channel_id"], row["review_message_id"], True)):
         ch = guild.get_channel(ch_id) if ch_id else None
         if ch is None or not msg_id:
             continue
         try:
             msg = await ch.fetch_message(msg_id)
-            await msg.edit(embed=build_report_embed(row, mention), view=None)
+            if remove:
+                await msg.delete()
+            else:
+                await msg.edit(embed=build_report_embed(row, mention), view=None)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             pass
 

@@ -192,6 +192,9 @@ async def main():
     assert "view" not in rep_msg.kw and rev_msg.kw["embed"].image.url == "https://i.imgur.com/a.png"
     assert [b.custom_id for b in rev_msg.kw["view"].children] == [f"academy:approve:{row['id']}", f"academy:reject:{row['id']}"]
     assert "1. https://i.imgur.com/a.png\n2. https://youtu.be/x" in [f.value for f in rev_msg.kw["embed"].fields]
+    # пинг как в заявках в семью: роль тега тикетов нет -> тикет-менеджер
+    assert rev_msg.content == "<@&11>" and [r.id for r in rev_msg.kw["allowed_mentions"].roles] == [11]
+    assert rep_msg.content is None
 
     # task deleted while the form was open
     view = ac.PanelView(); i, out = inter(cadet); await view.submit.callback(i)
@@ -205,21 +208,26 @@ async def main():
     approve = ac.ApproveButton(row["id"])
     i, out = inter(cadet); await approve.callback(i); assert "только проверяющие" in out[-1]
     i, out = inter(tm); await approve.callback(i); assert "одобрен" in out[-1]
-    assert ac.get_points(G, 1) == 5 and rev_msg.kw["view"] is None and rev_msg.kw["embed"].fields[2].value == "✅ Одобрено"
+    assert ac.get_points(G, 1) == 5 and rev_msg.deleted and not rep_msg.deleted     # с проверки убран, в отчётах остался
     assert rep_msg.kw["embed"].fields[2].value == "✅ Одобрено" and "+5" in cadet.dms[-1]
     i, out = inter(boss); await approve.callback(i); assert "уже рассмотрен" in out[-1] and ac.get_points(G, 1) == 5
     try: ac.decide(row["id"], "rejected", tm, "x"); assert False
     except modules.ValidationError: pass
 
-    # reject with reason
+    # reject with reason; ping: роль тега тикетов, затем своя настройка
+    st.ticket_ping_role[G] = 14
     await submit(cadet, "https://x/1")
     rid = db.query("SELECT MAX(id) AS i FROM academy_reports")[0]["i"]
+    rev_msg = review.msgs[ac.get_report(rid)["review_message_id"]]
+    assert rev_msg.content == "<@&14>"
+    setc(review_ping_roles=[13, 14]); assert ac._review_ping_role_ids(G, cfg()) == [13, 14]
+    setc(review_ping_roles=[]); st.ticket_ping_role.pop(G)
     i, out = inter(tm); await ac.RejectButton(rid).callback(i); modal = out[-1]
     assert isinstance(modal, ac.RejectModal)
     modal.reason._value = "нет видео"; i, out = inter(tm); await modal.on_submit(i)
     r = ac.get_report(rid)
     assert r["status"] == "rejected" and r["reason"] == "нет видео" and r["reviewer_id"] == 2 and ac.get_points(G, 1) == 5
-    assert "нет видео" in cadet.dms[-1]
+    assert "нет видео" in cadet.dms[-1] and rev_msg.deleted
 
     # threshold: 5 + 5 = 10 -> one ping in the review channel
     await submit(cadet, "https://x/2")

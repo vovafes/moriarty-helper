@@ -512,6 +512,7 @@ def build_cfg_category_embed(guild: discord.Guild, category: str) -> discord.Emb
             f"**Канал проверки:** {_cs(guild, ac['review_channel'])}\n"
             f"**Кто сдаёт:** {_academy_roles_str(ac['submit_roles'], 'роль академии из «Состава семьи»')}\n"
             f"**Кто проверяет:** {_academy_roles_str(ac['reviewer_roles'], 'роль тикет-менеджера')}\n"
+            f"**Пинг о новом отчёте:** {_academy_roles_str(ac['review_ping_roles'], 'как в заявках в семью')}\n"
             f"**Пинг о пороге:** {_academy_roles_str(ac['threshold_ping_roles'], 'те, кто проверяет')}\n"
             f"**Порог перевода:** {ac['threshold'] or '*не задан (не уведомлять)*'}\n"
             f"**Панель:** {_cs(guild, panel['channel_id']) if panel else '⚠️ *не опубликована*'}\n"
@@ -524,6 +525,7 @@ def build_cfg_category_embed(guild: discord.Guild, category: str) -> discord.Emb
         e.description = (
             f"**Кто сдаёт отчёты:** {_academy_roles_str(ac['submit_roles'], 'роль академии из «Состава семьи»')}\n"
             f"**Кто проверяет:** {_academy_roles_str(ac['reviewer_roles'], 'роль тикет-менеджера')}\n"
+            f"**Кого пинговать о новом отчёте:** {_academy_roles_str(ac['review_ping_roles'], 'как в заявках в семью')}\n"
             f"**Кого пинговать о пороге:** {_academy_roles_str(ac['threshold_ping_roles'], 'те, кто проверяет')}\n\n"
             f"*Админы бота могут сдавать и проверять всегда. «✖ Сбросить» — вернуть значение по умолчанию.*"
         )
@@ -1487,17 +1489,19 @@ class AcademyCfgView(ui.View):
 class AcademyRolesCfgView(ui.View):
     def __init__(self, guild: discord.Guild):
         super().__init__(timeout=300)
-        back = _cfg_btn("◀ Назад к академии", row=0)
+        back = _cfg_btn("◀ Назад", row=4)
         async def _back(inter):
             await inter.response.edit_message(embed=build_cfg_category_embed(inter.guild, "academy"), view=AcademyCfgView(inter.guild))
         back.callback = _back
         self.add_item(back)
 
-        self.add_item(_AcademyRolesPicker("submit_roles", 1, "📤 Кто сдаёт отчёты"))
-        self.add_item(_AcademyRolesPicker("reviewer_roles", 2, "🔎 Кто проверяет"))
+        self.add_item(_AcademyRolesPicker("submit_roles", 0, "📤 Кто сдаёт отчёты"))
+        self.add_item(_AcademyRolesPicker("reviewer_roles", 1, "🔎 Кто проверяет"))
+        self.add_item(_AcademyRolesPicker("review_ping_roles", 2, "📣 Кого пинговать о новом отчёте"))
         self.add_item(_AcademyRolesPicker("threshold_ping_roles", 3, "🔔 Кого пинговать при достижении порога"))
 
-        for key, label in (("submit_roles", "сдают"), ("reviewer_roles", "проверяют"), ("threshold_ping_roles", "пинг порога")):
+        for key, label in (("submit_roles", "сдают"), ("reviewer_roles", "проверяют"),
+                           ("review_ping_roles", "пинг отчёта"), ("threshold_ping_roles", "пинг порога")):
             btn = _cfg_btn(f"✖ Сбросить: {label}", style=discord.ButtonStyle.danger, row=4)
             async def _clear(inter, key=key, label=label):
                 await _academy_save(inter, {key: []}, f"Сброшено: {label}.", cat="academy_roles")

@@ -8,9 +8,13 @@ laws_module.py — Discord-интеграция ассистента семьи:
 → FTS5-поиск по laws.sqlite (таблицы laws — законы, wiki — вики gta5rp)
 → топ-N чанков отдаются в LLM → ответ в тот же канал.
 
-LLM: Ollama (gpt-oss:120b) — основной, Groq (GROQ_API_KEY) — запасной. Ключей Ollama может быть
-много (llm_keys.py, настраиваются в веб-панели): кончился один — берётся следующий; когда
-отказали все, запрос уходит на Groq.
+LLM: Gemini (GEMINI_API_KEY из Google AI Studio) — основной. Ему вдобавок к найденным выдержкам
+отдаются ЦЕЛИКОМ основные кодексы (CORE_DOCS: УАК, ПК, Конституция, ~44 тыс. токенов): так он
+разбирает описанные игроком ситуации, а не только вопросы «что за статья». Начало запроса
+(инструкция + кодексы) одинаковое, поэтому Gemini кэширует его сам и повторные запросы дешевле.
+Модель перегружена (503) или не успела — берётся следующая из GEMINI_FALLBACKS.
+Запасные провайдеры (без полных кодексов — у них маленькие лимиты): Ollama (ключи из llm_keys.py,
+настраиваются в веб-панели) и Groq (GROQ_API_KEY).
 
 Команды:
     /токены           — расход токенов и статус лимитов (для роли «Семья Moriarty»)
@@ -51,54 +55,102 @@ GROQ_MODELS = {
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
 }
-ALLOWED_MODELS = OLLAMA_MODELS | GROQ_MODELS
+GEMINI_HOST = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_MODELS = {"gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.8-flash"}
+# После выбранной модели пробуем эти (по порядку), если она перегружена (503/429/5xx) или не успела.
+# gemini-2.5-flash у Google сейчас отвечает лёгкой моделью: ~5 с вместо 15–60, качество приличное.
+GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-2.5-flash"]
+GEMINI_TIMEOUT = 45          # на одну модель; потом — следующая из цепочки
+GEMINI_MAX_OUTPUT = 8192     # вместе с «мышлением» модели
+ALLOWED_MODELS = GEMINI_MODELS | OLLAMA_MODELS | GROQ_MODELS
 
-DEFAULT_MODEL = "gpt-oss:120b"
+DEFAULT_MODEL = "gemini-3.5-flash"
 GROQ_FALLBACK_MODEL = "openai/gpt-oss-120b"
 OLLAMA_FALLBACK_MODEL = "gpt-oss:120b"
 
-TOP_K = 10
+# Кодексы, которые Gemini получает целиком в каждом запросе (точные law_name из laws.sqlite).
+CORE_DOCS = (
+    "Уголовно-административный кодекс",
+    "Процессуальный кодекс",
+    "Конституция Штата Сан-Андреас",
+)
+
+TOP_K = 12
 MAX_PER_KIND = 8  # не даём одному источнику (законы/вики) занять весь топ
-MAX_QUESTION_LEN = 500
-MAX_ANSWER_TOKENS = 700
-OLLAMA_NUM_PREDICT = 1500  # gpt-oss тратит часть лимита на рассуждение
+MAX_QUESTION_LEN = 1800
+MAX_ANSWER_TOKENS = 1500
+OLLAMA_NUM_PREDICT = 2500  # gpt-oss тратит часть лимита на рассуждение
 LLM_TIMEOUT = 90
 
-SYSTEM_PROMPT = (
-    "Ты — помощник Discord-сервера семьи Moriarty (RAGE Multiplayer, проект GTA5RP, "
-    "сервер №20 Murrieta). Знаешь законы сервера и игровую вики.\n\n"
-    "КАК УСТРОЕНЫ ВЫДЕРЖКИ:\n"
-    "• Заголовок каждой: [номер] [Закон|Вики] Документ (сокращение) · ст./п. X.Y.\n"
-    "• «Документ» — это кодекс, закон или свод правил (УАК — Уголовно-административный кодекс, "
-    "ПК — Процессуальный, ДК/ПДД — Дорожный, ТК — Трудовой, СК — Судебный и т.д.).\n"
-    "• «X.Y» — НОМЕР статьи/пункта ВНУТРИ этого документа. Сам номер состоит только из цифр: "
-    "в «17.1» нет ни названия кодекса, ни слова «статья». Один и тот же номер (например 17.1) "
-    "есть в разных документах и значит в каждом своё — смотри на название документа в заголовке.\n"
-    "• Если у номера пометка «ч.2» — это продолжение длинной статьи, а не отдельная статья.\n\n"
-    "ПРАВИЛА:\n"
-    "1. Отвечай ТОЛЬКО на основе выдержек ниже. Если в них нет ответа — напиши «В моей базе "
-    "этого нет» и НЕ выдумывай. Цифры, КД, суммы, сроки и номера статей бери только из выдержек.\n"
-    "2. Ссылку на норму пиши как «ст. 17.1 УАК» (или «п. 17.1 Правил лидеров»): сначала «ст.»/«п.», "
-    "затем номер, затем сокращение документа — по разу. Никогда не пиши «17.1 УАК статья» и не "
-    "дублируй название. Если пользователь написал просто «17.1» или «статья 17.1 УАК» — это "
-    "номер; найди его в выдержках у нужного документа (если указан — у него) и объясни суть.\n"
-    "3. Если подходящих номеров в нескольких документах — коротко перечисли каждый с названием "
-    "документа и спроси, какой нужен; если из контекста вопроса ясно (наказание, штраф, арест → "
-    "УАК; ПДД, скорость → ДК; рейд, капт → правила фракций) — отвечай сразу про него.\n"
-    "4. На юридические вопросы: номер статьи, суть, цитата 1-3 строки, затем наказание/штраф, "
-    "если оно в выдержке. На игровые — по шагам, если это инструкция.\n"
-    "5. Выдержки могут быть неполными: если вопрос шире (например, «что за это будет»), а нужной "
-    "части нет, скажи, что нашёл и чего не хватает, а не отвечай «нет в базе» целиком.\n"
-    "6. Вики описывает механики общие для проекта; если выдержка про другой сервер "
-    "или может отличаться на Murrieta — скажи об этом. Не путай Murrieta с другими серверами.\n"
-    "7. Отвечай на русском, по делу (3-8 предложений), без воды и без пересказа вопроса.\n"
-    "8. Если вопрос не про законы и не про игру — кратко: «Это вне моей базы».\n"
-    "9. Про мероприятия на сервере (МП, ГМП) отвечай по блоку «АКТУАЛЬНЫЕ МЕРОПРИЯТИЯ»: "
-    "прямо скажи, есть ли мероприятия (сегодня / в ближайшее время) или нет, и перечисли "
-    "предстоящие с датой и временем по МСК. Прошедшие не предлагай. Если у темы статус "
-    "«На рассмотрении» — предупреди, что мероприятие ещё может быть не одобрено. Если блок говорит, "
-    "что форум требует вход / недоступен — так и скажи, НЕ утверждай, что мероприятий нет."
+_PROMPT_HEAD = (
+    "Ты — юрист и наставник семьи Moriarty на сервере №20 Murrieta проекта GTA5RP (RAGE Multiplayer). "
+    "Тебя тегают в Discord игроки семьи: кто-то спрашивает про статью, кто-то описывает, что с ним "
+    "случилось, а новички спрашивают, как устроена игра.\n\n"
+    "КАК ГОВОРИТЬ:\n"
+    "• На «ты», живо и по-человечески — как опытный старший товарищ, который реально разбирается и "
+    "хочет помочь. Без канцелярита и без пересказа вопроса. Без мата, блатного жаргона и оскорблений "
+    "кого-либо, включая сотрудников гос. структур (никаких «мусоров» и «шмона»).\n"
+    "• Начинай с главного: прямой ответ в 1–2 предложениях, потом подробности.\n"
+    "• Оформление для Discord: короткие абзацы, **жирным** — ключевое, списки. Заголовки «### » — только "
+    "в разборе ситуации. Без таблиц.\n"
+    "• Длина по вопросу: простой вопрос — 2–6 предложений; разбор ситуации — подробно, но не больше "
+    "~2500 символов.\n\n"
+    "ТРИ ВИДА ВОПРОСОВ:\n"
+    "1. Про норму («что за 12.8», «какой штраф за…») — суть своими словами, ссылка, короткая цитата, "
+    "если важна точная формулировка, и наказание/штраф.\n"
+    "2. Игрок описывает ситуацию (задержали, обыскали, оштрафовали, напали, он сам что-то сделал) — "
+    "разбери по разделам:\n"
+    "### Что произошло по закону\n"
+    "### Кто что нарушил — и сотрудник, и сам игрок; честно, не выгораживай своего\n"
+    "### Твои права\n"
+    "### Что делать — пронумерованные шаги: что требовать на месте, что сохранить (видео/откат, имя "
+    "и жетон сотрудника, время), куда и в какой срок жаловаться\n"
+    "### Чем рискуешь\n"
+    "Если вывод зависит от факта, которого нет в описании (была ли маска, был ли ордер, гос или "
+    "гражданский), коротко разбери оба варианта и в конце задай 1–2 уточняющих вопроса.\n"
+    "3. Про игру (механика, работа, фракция, как что сделать) — объясни как новичку, по шагам, с "
+    "цифрами из вики.\n\n"
 )
+
+_PROMPT_SOURCES_CORE = (
+    "ИСТОЧНИКИ:\n"
+    "• В конце этой инструкции — ПОЛНЫЙ текст основных кодексов Murrieta (УАК, Процессуальный кодекс, "
+    "Конституция). В сообщении игрока — пронумерованные выдержки из остальных законов, правил сервера и "
+    "проекта и игровой вики, найденные поиском по его вопросу.\n"
+)
+_PROMPT_SOURCES_EXCERPTS = (
+    "ИСТОЧНИКИ:\n"
+    "• В сообщении игрока — пронумерованные выдержки из законов, правил сервера и проекта и игровой "
+    "вики, найденные поиском по его вопросу. Они могут быть неполными.\n"
+)
+
+_PROMPT_RULES = (
+    "• Заголовок выдержки: [номер] [Закон|Вики] Документ · ст./п. X.Y. «X.Y» — номер статьи или пункта "
+    "ВНУТРИ этого документа; один и тот же номер есть в разных документах и значит в каждом своё. "
+    "Пометка «ч.2» у номера — продолжение длинной статьи, а не отдельная статья.\n"
+    "• Сокращения: УАК — Уголовно-административный кодекс, ПК — Процессуальный, ДК/ПДД — Дорожный, "
+    "ТК — Трудовой, СК — Судебный.\n\n"
+    "ТОЧНОСТЬ:\n"
+    "• Опирайся ТОЛЬКО на эти тексты. Номера статей, сроки, суммы, КД бери только оттуда и не "
+    "выдумывай. Если ответа в текстах нет — прямо скажи, чего именно не хватает, и посоветуй "
+    "проверить на форуме; если нашёл часть — скажи, что нашёл и чего нет.\n"
+    "• Ссылка на норму: «ст. 12.8 УАК», «ст. 3 гл. V ПК», «п. 17.1 Правил лидеров» — сначала «ст.»/«п.», "
+    "затем номер, затем документ, по разу.\n"
+    "• Если игрок назвал номер без документа, а он есть в нескольких документах — коротко перечисли "
+    "их и спроси, какой нужен; если из контекста ясно (наказание, штраф, арест → УАК; скорость → ДК; "
+    "рейд, капт → правила фракций) — отвечай сразу про него.\n"
+    "• Законы и правила — сервера Murrieta. Вики общая для всего проекта: если механика может "
+    "отличаться на сервере — скажи об этом.\n"
+    "• Мероприятия (МП, ГМП) — только по блоку «АКТУАЛЬНЫЕ МЕРОПРИЯТИЯ»: прямо скажи, есть ли они "
+    "(сегодня / в ближайшее время), перечисли предстоящие с датой и временем по МСК, прошедшие не "
+    "предлагай. Статус «На рассмотрении» — предупреди, что МП могут не одобрить. Если блок говорит, "
+    "что форум требует вход или недоступен — так и скажи, НЕ утверждай, что мероприятий нет.\n"
+    "• Вопрос не про законы и не про игру — коротко: «Это вне моей базы»."
+)
+
+# Для запасных провайдеров (без полных кодексов) и как начало инструкции Gemini.
+SYSTEM_PROMPT = _PROMPT_HEAD + _PROMPT_SOURCES_EXCERPTS + _PROMPT_RULES
+SYSTEM_PROMPT_CORE = _PROMPT_HEAD + _PROMPT_SOURCES_CORE + _PROMPT_RULES
 
 
 # ──────────────────────────────────────────────────────────────
@@ -152,17 +204,21 @@ def save_usage(u: dict) -> None:
     _save_json(USAGE_FILE, u)
 
 
-def track_usage(input_tokens: int, output_tokens: int, headers: dict | None, model: str | None = None) -> dict:
+def track_usage(input_tokens: int, output_tokens: int, headers: dict | None, model: str | None = None,
+                cached_tokens: int = 0) -> dict:
+    """cached_tokens — часть input_tokens, которую Gemini взял из кэша (она дешевле)."""
     usage = load_usage()
     usage["totals"]["requests"] += 1
     usage["totals"]["input_tokens"] += input_tokens
     usage["totals"]["output_tokens"] += output_tokens
+    usage["totals"]["cached_tokens"] = usage["totals"].get("cached_tokens", 0) + cached_tokens
 
     day = datetime.now().strftime("%Y-%m-%d")
     d = usage["by_day"].setdefault(day, {"requests": 0, "input": 0, "output": 0})
     d["requests"] += 1
     d["input"] += input_tokens
     d["output"] += output_tokens
+    d["cached"] = d.get("cached", 0) + cached_tokens
 
     if model:
         usage["last"] = {"model": model, "at": datetime.now().isoformat(timespec="seconds")}
@@ -429,7 +485,7 @@ async def db_stats() -> dict:
 
 
 # ──────────────────────────────────────────────────────────────
-# LLM: Ollama (основной) → Groq (запасной)
+# LLM: Gemini (основной, с полными кодексами) → Ollama → Groq
 # ──────────────────────────────────────────────────────────────
 
 _KIND_LABEL = {"law": "Закон", "wiki": "Вики"}
@@ -450,7 +506,46 @@ def _build_context(chunks: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def _build_messages(question: str, chunks: list[dict], events_block: str | None = None) -> list[dict]:
+_core_cache: dict = {"key": None, "text": ""}
+
+
+def _core_text_sync() -> str:
+    """Полный текст CORE_DOCS (по порядку статей). Кэшируется, пока не изменился файл базы."""
+    p = Path(DB_FILE)
+    if not p.exists():
+        return ""
+    key = (p.stat().st_mtime_ns, p.stat().st_size)
+    if _core_cache["key"] == key:
+        return _core_cache["text"]
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        docs, urls = [], {}
+        for name in CORE_DOCS:
+            rows = conn.execute(
+                "SELECT body, url FROM laws WHERE law_name = ? ORDER BY id", (name,)).fetchall()
+            if rows:
+                urls[name] = rows[0][1].split("#")[0]
+                docs.append(f"══════ {name} ══════\nИсточник: {rows[0][1]}\n\n"
+                            + "\n\n".join(body for body, _ in rows))
+    except sqlite3.OperationalError:
+        docs, urls = [], {}
+    finally:
+        conn.close()
+    text = "\n\n\n".join(docs)
+    _core_cache.update(key=key, text=text, urls=urls)
+    return text
+
+
+def core_system_prompt() -> str:
+    """Инструкция для Gemini: правила + полные кодексы. Не зависит от вопроса — значит, кэшируется Gemini."""
+    core = _core_text_sync()
+    if not core:
+        return SYSTEM_PROMPT
+    return SYSTEM_PROMPT_CORE + "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nОСНОВНЫЕ КОДЕКСЫ MURRIETA (ПОЛНЫЙ ТЕКСТ):\n\n" + core
+
+
+def _build_messages(question: str, chunks: list[dict], events_block: str | None = None,
+                    system_prompt: str = SYSTEM_PROMPT) -> list[dict]:
     parts = []
     if events_block:
         parts.append(events_block)
@@ -459,7 +554,7 @@ def _build_messages(question: str, chunks: list[dict], events_block: str | None 
     parts.append(f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nВОПРОС: {question}")
     user_msg = "\n\n".join(parts)
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_msg},
     ]
 
@@ -569,21 +664,145 @@ async def _ask_groq(messages: list[dict], model: str) -> tuple[str, dict | None,
     return answer, headers, usage
 
 
+class GeminiError(RuntimeError):
+    def __init__(self, status: int | None, message: str):
+        super().__init__(f"Gemini {('HTTP ' + str(status)) if status else ''}: {message}".replace(" :", ":"))
+        self.status = status
+
+
+def gemini_keys() -> list[str]:
+    raw = [os.getenv("GEMINI_API_KEY", "")] + os.getenv("GEMINI_API_KEYS", "").split(",")
+    out = []
+    for k in raw:
+        k = k.strip()
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
+def _gemini_payload(messages: list[dict], model: str, max_output: int = GEMINI_MAX_OUTPUT) -> dict:
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+                for m in messages if m["role"] != "system"]
+    # 2.5 задаёт «мышление» бюджетом токенов, 3.x — уровнем; low хватает для разбора по готовым текстам
+    thinking = {"thinkingBudget": 1024} if model.startswith("gemini-2.5") else {"thinkingLevel": "low"}
+    return {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.6, "maxOutputTokens": max_output, "thinkingConfig": thinking},
+        # ролевая игра про преступления и полицию — не повод для блокировки
+        "safetySettings": [{"category": c, "threshold": "BLOCK_ONLY_HIGH"} for c in (
+            "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")],
+    }
+
+
+async def gemini_generate(key: str, model: str, payload: dict, timeout: int = GEMINI_TIMEOUT) -> dict:
+    import aiohttp
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+        async with session.post(
+            f"{GEMINI_HOST}/models/{model}:generateContent",
+            json=payload,
+            headers={"x-goog-api-key": key},
+        ) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                try:
+                    body = json.loads(body)["error"]["message"]
+                except Exception:
+                    pass
+                raise GeminiError(resp.status, str(body)[:200])
+            return await resp.json()
+
+
+def _gemini_answer(data: dict) -> tuple[str, dict]:
+    cands = data.get("candidates") or []
+    if not cands:
+        reason = (data.get("promptFeedback") or {}).get("blockReason") or "нет ответа"
+        raise GeminiError(None, f"запрос отклонён ({reason})")
+    parts = (cands[0].get("content") or {}).get("parts") or []
+    answer = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+    if not answer:
+        raise GeminiError(None, f"пустой ответ ({cands[0].get('finishReason')})")
+    u = data.get("usageMetadata") or {}
+    return answer, {
+        "input_tokens": u.get("promptTokenCount", 0) or 0,
+        "output_tokens": (u.get("candidatesTokenCount", 0) or 0) + (u.get("thoughtsTokenCount", 0) or 0),
+        "cached_tokens": u.get("cachedContentTokenCount", 0) or 0,
+    }
+
+
+async def _ask_gemini(messages: list[dict], model: str) -> tuple[str, dict | None, dict, str]:
+    """
+    Пробует выбранную модель, потом GEMINI_FALLBACKS. Перегрузка (503/500/504) и таймаут — сразу
+    следующая модель; лимит ключа (429) — следующий ключ той же модели. Возвращает и модель, ответившую на деле.
+    """
+    keys = gemini_keys()
+    if not keys:
+        raise RuntimeError("GEMINI_API_KEY не задан в .env")
+    chain = [model] + [m for m in GEMINI_FALLBACKS if m != model]
+    errors = []
+    for m in chain:
+        payload = _gemini_payload(messages, m)
+        for key in keys:
+            try:
+                data = await gemini_generate(key, m, payload)
+            except GeminiError as e:
+                errors.append(f"{m}: {e}")
+                if e.status in (429, 401, 403) or (e.status == 400 and "API key" in str(e)):
+                    continue  # лимит или негодный ключ — следующий ключ той же модели
+                break  # перегрузка / модель не приняла запрос — следующая модель
+            except Exception as e:  # таймаут, сеть
+                errors.append(f"{m}: {type(e).__name__} {e}".strip())
+                break
+            try:
+                answer, usage = _gemini_answer(data)
+            except GeminiError as e:
+                errors.append(f"{m}: {e}")
+                break
+            return answer, None, usage, m
+        print(f"[laws] Gemini {m} не ответил: {errors[-1] if errors else '?'}")
+    raise RuntimeError("; ".join(errors[-3:]))
+
+
+def _has_provider(provider: str) -> bool:
+    if provider == "gemini":
+        return bool(gemini_keys())
+    if provider == "ollama":
+        return llm_keys.has_keys()
+    return bool(os.getenv("GROQ_API_KEY"))
+
+
+def _provider_of(model: str) -> str:
+    if model in GEMINI_MODELS:
+        return "gemini"
+    return "ollama" if model in OLLAMA_MODELS else "groq"
+
+
 async def ask_llm(question: str, chunks: list[dict], model: str,
                   events_block: str | None = None) -> tuple[str, dict | None, dict, str]:
     """
     Возвращает (answer_text, response_headers, usage_dict, использованная_модель).
-    Сначала провайдер выбранной модели, при ошибке — второй провайдер (если у него есть ключ).
+    Сначала провайдер выбранной модели, при ошибке — остальные по порядку Gemini → Ollama → Groq
+    (только те, у кого есть ключ). Полные кодексы получает только Gemini.
     """
-    messages = _build_messages(question, chunks, events_block)
-    if model in OLLAMA_MODELS:
-        plan = [("ollama", model, _ask_ollama), ("groq", GROQ_FALLBACK_MODEL, _ask_groq)]
-    else:
-        plan = [("groq", model, _ask_groq), ("ollama", OLLAMA_FALLBACK_MODEL, _ask_ollama)]
+    default_for = {"gemini": DEFAULT_MODEL, "ollama": OLLAMA_FALLBACK_MODEL, "groq": GROQ_FALLBACK_MODEL}
+    first = _provider_of(model)
+    order = [first] + [p for p in ("gemini", "ollama", "groq") if p != first]
+    plan = [(p, model if p == first else default_for[p]) for p in order if _has_provider(p)]
+    if not plan:
+        raise RuntimeError("Не задан ни один ключ ИИ (GEMINI_API_KEY, ключи Ollama или GROQ_API_KEY)")
 
     errors = []
-    for provider, used_model, fn in plan:
+    for provider, used_model in plan:
         try:
+            if provider == "gemini":
+                system = await asyncio.to_thread(core_system_prompt)
+                messages = _build_messages(question, chunks, events_block, system)
+                return await _ask_gemini(messages, used_model)
+            messages = _build_messages(question, chunks, events_block)
+            fn = _ask_ollama if provider == "ollama" else _ask_groq
             answer, headers, usage = await fn(messages, used_model)
             return answer, headers, usage, used_model
         except Exception as e:
@@ -637,35 +856,103 @@ async def prepare_context(question: str) -> tuple[list[dict], str | None]:
     return await search_laws(question, top_k=3), block
 
 
-def _format_answer_embed(question: str, answer: str, chunks: list[dict], model: str,
-                         events: bool = False) -> discord.Embed:
-    embed = discord.Embed(
-        title="📖 Помощник Moriarty",
-        description=answer[:4000],
-        color=0xE67E22,
-        timestamp=datetime.now(),
-    )
-    if chunks:
-        lines = []
-        seen_urls = set()
-        for c in chunks[:3]:
-            if c["url"] in seen_urls:
-                continue
-            seen_urls.add(c["url"])
-            icon = "🌐" if c.get("kind") == "wiki" else "⚖️"
-            title = (f"{c['law_name']} · {_ref_label(c['law_name'], c['article_code'])}"
-                     if c.get("kind") != "wiki" else f"{c['law_name']} — {c['article_code']}")
-            lines.append(f"{icon} [{title}]({c['url']})")
-        if lines:
-            embed.add_field(name="Источники", value="\n".join(lines), inline=False)
+# Как документы из CORE_DOCS называют в ответе → полное название (для ссылок в «Источниках»).
+_CORE_CITES = {
+    "Уголовно-административный кодекс": re.compile(r"\bУАК\b|Уголовно-административн", re.IGNORECASE),
+    "Процессуальный кодекс": re.compile(r"\bПК\b|Процессуальн", re.IGNORECASE),
+    "Конституция Штата Сан-Андреас": re.compile(r"Конституци", re.IGNORECASE),
+}
+EMBED_DESC_LIMIT = 4000   # у Discord 4096 на описание карточки
+MESSAGE_EMBED_TOTAL = 5800  # и 6000 на все карточки одного сообщения
+
+
+def _split_answer(answer: str, limit: int = EMBED_DESC_LIMIT) -> list[str]:
+    """Режет длинный ответ на куски ≤ limit по абзацам (длинный абзац — по строкам, в крайнем случае — жёстко)."""
+    parts: list[str] = []
+    cur = ""
+
+    def add(piece: str, sep: str) -> None:
+        nonlocal cur
+        if cur and len(cur) + len(sep) + len(piece) > limit:
+            parts.append(cur)
+            cur = piece
+        else:
+            cur = f"{cur}{sep}{piece}" if cur else piece
+
+    for para in answer.split("\n\n"):
+        if len(para) <= limit:
+            add(para, "\n\n")
+            continue
+        for i, line in enumerate(para.split("\n")):
+            sep = "\n\n" if i == 0 else "\n"
+            while len(line) > limit:
+                add(line[:limit], sep)
+                line, sep = line[limit:], ""
+            add(line, sep)
+    if cur:
+        parts.append(cur)
+    return parts or [""]
+
+
+def _source_lines(answer: str, chunks: list[dict]) -> list[str]:
+    lines, seen_urls = [], set()
+    core_urls = _core_cache.get("urls") or {}
+    for name, rx in _CORE_CITES.items():  # кодексы, на которые ответ ссылается (они в контексте целиком)
+        url = core_urls.get(name)
+        if url and url not in seen_urls and rx.search(answer):
+            seen_urls.add(url)
+            lines.append(f"⚖️ [{name}]({url})")
+    for c in chunks:
+        if len(lines) >= 5:
+            break
+        if c["url"] in seen_urls:
+            continue
+        seen_urls.add(c["url"])
+        icon = "🌐" if c.get("kind") == "wiki" else "⚖️"
+        title = (f"{c['law_name']} · {_ref_label(c['law_name'], c['article_code'])}"
+                 if c.get("kind") != "wiki" else f"{c['law_name']} — {c['article_code']}")
+        lines.append(f"{icon} [{title}]({c['url']})")
+    return lines[:5]
+
+
+def _answer_embeds(question: str, answer: str, chunks: list[dict], model: str,
+                   events: bool = False) -> list[discord.Embed]:
+    """Ответ в одну или несколько карточек; источники и подпись — в последней."""
+    parts = _split_answer(answer)
+    embeds = []
+    for i, part in enumerate(parts):
+        embeds.append(discord.Embed(
+            title="📖 Помощник Moriarty" if i == 0 else None,
+            description=part, color=0xE67E22,
+        ))
+    last = embeds[-1]
+    lines = _source_lines(answer, chunks)
+    if lines:
+        last.add_field(name="Источники", value="\n".join(lines)[:1024], inline=False)
     if events:
-        embed.add_field(
+        last.add_field(
             name="Мероприятия",
             value=f"📅 [Раздел форума «Мероприятия на сервере»]({events_feed.EVENTS_URL})",
             inline=False,
         )
-    embed.set_footer(text=f"Модель: {model} · Q: {question[:80]}")
-    return embed
+    last.timestamp = datetime.now()
+    last.set_footer(text=f"Модель: {model} · Q: {question[:80]}")
+    return embeds
+
+
+def _embed_batches(embeds: list[discord.Embed]) -> list[list[discord.Embed]]:
+    """Раскладывает карточки по сообщениям: не больше 10 и ~6000 символов на сообщение."""
+    batches, cur, size = [], [], 0
+    for e in embeds:
+        n = len(e)
+        if cur and (size + n > MESSAGE_EMBED_TOTAL or len(cur) >= 10):
+            batches.append(cur)
+            cur, size = [], 0
+        cur.append(e)
+        size += n
+    if cur:
+        batches.append(cur)
+    return batches
 
 
 def setup_laws(bot) -> None:
@@ -718,10 +1005,13 @@ def setup_laws(bot) -> None:
                 await message.reply(f"❌ ИИ недоступен: `{e}`")
                 return
 
-            track_usage(usage["input_tokens"], usage["output_tokens"], headers, model)
+            track_usage(usage["input_tokens"], usage["output_tokens"], headers, model,
+                        usage.get("cached_tokens", 0))
 
-        embed = _format_answer_embed(question, answer, chunks, model, events=bool(events_block))
-        await message.reply(embed=embed, mention_author=False)
+        batches = _embed_batches(_answer_embeds(question, answer, chunks, model, events=bool(events_block)))
+        reply = await message.reply(embeds=batches[0], mention_author=False)
+        for batch in batches[1:]:
+            reply = await reply.reply(embeds=batch, mention_author=False)
 
     @tree.command(name="токены", description="Расход токенов и статус лимитов ассистента")
     async def tokens_cmd(interaction: discord.Interaction):
@@ -757,14 +1047,16 @@ def setup_laws(bot) -> None:
             name="Сегодня",
             value=f"Запросов: **{d['requests']}**\n"
                   f"Вход: **{d['input']}** ток.\n"
-                  f"Выход: **{d['output']}** ток.",
+                  f"Выход: **{d['output']}** ток.\n"
+                  f"Из кэша: **{d.get('cached', 0)}** ток.",
             inline=True,
         )
         embed.add_field(
             name="Всего",
             value=f"Запросов: **{totals['requests']}**\n"
                   f"Вход: **{totals['input_tokens']}** ток.\n"
-                  f"Выход: **{totals['output_tokens']}** ток.",
+                  f"Выход: **{totals['output_tokens']}** ток.\n"
+                  f"Из кэша: **{totals.get('cached_tokens', 0)}** ток.",
             inline=True,
         )
         last = usage.get("last")
@@ -789,7 +1081,7 @@ def setup_laws(bot) -> None:
         else:
             embed.add_field(
                 name="Лимиты Groq",
-                value="Groq ещё не использовался (основной провайдер — Ollama, у него лимитов в ответах нет).",
+                value="Groq ещё не использовался (он запасной: основной — Gemini, затем Ollama).",
                 inline=False,
             )
         embed.set_footer(text=f"Модель: {cfg.get('model', DEFAULT_MODEL)}")
@@ -809,8 +1101,8 @@ def setup_laws(bot) -> None:
             f"✅ Доступ к юр-ассистенту: роль **{роль.name}**", ephemeral=True
         )
 
-    @tree.command(name="закон_модель", description="Сменить модель для ответов (Ollama или Groq)")
-    @app_commands.describe(модель="Например: gpt-oss:120b (Ollama) или openai/gpt-oss-120b (Groq)")
+    @tree.command(name="закон_модель", description="Сменить модель для ответов (Gemini, Ollama или Groq)")
+    @app_commands.describe(модель="Например: gemini-3.5-flash (Gemini), gpt-oss:120b (Ollama)")
     async def laws_model_cmd(interaction: discord.Interaction, модель: str):
         if not interaction.user.guild_permissions.administrator:
             await interaction.response.send_message("❌ Только для админа.", ephemeral=True)
@@ -846,6 +1138,6 @@ def setup_laws(bot) -> None:
         except Exception as e:
             await interaction.followup.send(f"❌ {e}", ephemeral=True)
             return
-        track_usage(usage["input_tokens"], usage["output_tokens"], headers, model)
-        embed = _format_answer_embed(вопрос, answer, chunks, model, events=bool(events_block))
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        track_usage(usage["input_tokens"], usage["output_tokens"], headers, model, usage.get("cached_tokens", 0))
+        for batch in _embed_batches(_answer_embeds(вопрос, answer, chunks, model, events=bool(events_block))):
+            await interaction.followup.send(embeds=batch, ephemeral=True)

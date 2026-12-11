@@ -1,4 +1,4 @@
-"""Panel module: AI assistant (laws + wiki + events) -- model, access role and the pool of Ollama keys."""
+"""Panel module: AI assistant (laws + wiki + events) -- model, access role, Gemini check and the pool of Ollama keys."""
 
 import time
 
@@ -66,6 +66,24 @@ async def _test_keys(ctx, p):
     return f"Проверено ключей: {len(keys)}. Рабочих: {ok}, с ошибкой: {bad} (подробности в таблице статуса)"
 
 
+async def _test_gemini(ctx, p):
+    """Короткий запрос к каждой модели цепочки: видно, какая сейчас отвечает, а какая перегружена."""
+    keys = laws_module.gemini_keys()
+    if not keys:
+        raise modules.ValidationError("GEMINI_API_KEY не задан в .env на сервере")
+    lines = []
+    for model in dict.fromkeys([laws_module.DEFAULT_MODEL] + laws_module.GEMINI_FALLBACKS):
+        payload = laws_module._gemini_payload(
+            [{"role": "user", "content": "ответь одним словом: ок"}], model, max_output=1024)
+        t = time.monotonic()
+        try:
+            await laws_module.gemini_generate(keys[0], model, payload, timeout=40)
+            lines.append(f"{model}: ✅ {time.monotonic() - t:.1f} с")
+        except Exception as e:
+            lines.append(f"{model}: ❌ {str(e)[:120]}")
+    return "Ключей Gemini: " + str(len(keys)) + ". " + " · ".join(lines)
+
+
 async def _reset(ctx, p):
     n = llm_keys.reset_cooldowns()
     return f"Отдых снят у ключей: {n}" if n else "Ни один ключ не был на отдыхе"
@@ -73,14 +91,16 @@ async def _reset(ctx, p):
 
 reg(modules.Module(
     key="assistant", title="ИИ-ассистент", icon="🤖", category="system", toggleable=False,
-    description="Бот отвечает на упоминание по законам Murrieta, игровой вики и мероприятиям. "
-                "Основной ИИ — Ollama; ключей может быть много: когда один упирается в лимит, берётся следующий. "
-                "Если отказали все — запрос уходит на запасной Groq.",
+    description="Бот отвечает на упоминание по законам Murrieta, игровой вики и мероприятиям, разбирает "
+                "описанные ситуации. Основной ИИ — Gemini (GEMINI_API_KEY в .env на сервере): он получает целиком "
+                "УАК, Процессуальный кодекс и Конституцию. Перегружена выбранная модель — берётся следующая "
+                "(" + ", ".join(laws_module.GEMINI_FALLBACKS) + "). Запасные — Ollama (ключи ниже) и Groq.",
     fields=[
         {"key": "role", "label": "Роль с доступом", "type": "role", "default": None,
          "help": "Кто может тегать бота с вопросом (админы сервера — всегда)"},
         {"key": "model", "label": "Модель", "type": "select", "default": laws_module.DEFAULT_MODEL,
-         "options": [{"value": m, "label": f"{m} (Ollama)"} for m in sorted(laws_module.OLLAMA_MODELS)]
+         "options": [{"value": m, "label": f"{m} (Gemini)"} for m in sorted(laws_module.GEMINI_MODELS)]
+                    + [{"value": m, "label": f"{m} (Ollama)"} for m in sorted(laws_module.OLLAMA_MODELS)]
                     + [{"value": m, "label": f"{m} (Groq)"} for m in sorted(laws_module.GROQ_MODELS)]},
         {"key": "keys", "label": "Ключи Ollama", "type": "rules", "max": llm_keys.MAX_KEYS, "default": [],
          "secret": True, "group": "Ключи Ollama",
@@ -97,7 +117,9 @@ reg(modules.Module(
         {"key": "status", "label": "Статус"}, {"key": "requests", "label": "Запросов"},
         {"key": "last_used", "label": "Последнее использование"}, {"key": "error", "label": "Последняя ошибка"}]}],
     actions=[
-        modules.Action("test", "Проверить ключи", _test_keys,
+        modules.Action("gemini", "Проверить Gemini", _test_gemini,
+                       description="Крошечный запрос к каждой модели цепочки: какая отвечает и как быстро."),
+        modules.Action("test", "Проверить ключи Ollama", _test_keys,
                        description="Делает крошечный запрос каждым ключом (тратит чуть-чуть лимита)."),
         modules.Action("reset", "Снять отдых со всех ключей", _reset,
                        description="Если ключи ушли на отдых по ошибке — вернуть их в работу сразу."),

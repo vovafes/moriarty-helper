@@ -66,3 +66,47 @@ assert U.THREAD_LINK_RE.match("/threads/pravila-reidov.3410054/post-10139768")
 assert U.THREAD_LINK_RE.match("/threads/pravila-foruma.3413472/")
 assert not U.THREAD_LINK_RE.match("/threads/pravila-foruma.3413472/page-2")
 print("thread links: OK")
+
+
+# ── Gemini ────────────────────────────────────────────────────────────────────
+# полный текст кодексов из базы: только CORE_DOCS, по порядку, со ссылкой на тему
+core = L._core_text_sync()
+assert "══════ Уголовно-административный кодекс ══════" in core and "12.8 Незаконное хранение" in core
+assert "Дорожный кодекс" not in core and core.index("12.8") < core.index("3.10 Не является")
+assert L.core_system_prompt().startswith(L.SYSTEM_PROMPT_CORE)
+
+# длинный ответ режется по абзацам, каждый кусок влезает в карточку Discord
+long_answer = "\n\n".join(f"### Раздел {i}\n" + "слово " * 300 for i in range(6))
+parts = L._split_answer(long_answer, limit=4000)
+assert len(parts) > 1 and all(len(p) <= 4000 for p in parts)
+assert "".join(p.replace("\n", "") for p in parts) == long_answer.replace("\n", "")
+assert L._split_answer("x" * 9000, limit=4000) == ["x" * 4000, "x" * 4000, "x" * 1000]
+embeds = L._answer_embeds("q", long_answer, [], "gemini-3.5-flash")
+assert all(sum(len(e) for e in b) <= 6000 for b in L._embed_batches(embeds))
+
+# ответ Gemini: «мысли» модели не попадают в текст, кэш учитывается
+text, usage = L._gemini_answer({"candidates": [{"content": {"parts": [
+    {"text": "думаю...", "thought": True}, {"text": "Ответ"}]}}],
+    "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 5, "thoughtsTokenCount": 7,
+                      "cachedContentTokenCount": 90}})
+assert text == "Ответ" and usage == {"input_tokens": 100, "output_tokens": 12, "cached_tokens": 90}
+
+# перегруженная модель (503) → следующая из цепочки; лимит ключа (429) → следующий ключ
+calls = []
+
+
+async def fake_generate(key, model, payload, timeout=0):
+    calls.append((key, model))
+    if model == "gemini-3.5-flash":
+        raise L.GeminiError(503, "high demand")
+    if key == "k1":
+        raise L.GeminiError(429, "quota")
+    return {"candidates": [{"content": {"parts": [{"text": "ок"}]}}], "usageMetadata": {}}
+
+os.environ["GEMINI_API_KEYS"] = "k1,k2"
+L.gemini_generate = fake_generate
+answer, _, _, used = asyncio.run(L._ask_gemini([{"role": "user", "content": "?"}], "gemini-3.5-flash"))
+assert (answer, used) == ("ок", "gemini-2.5-flash"), (answer, used)
+assert calls == [("k1", "gemini-3.5-flash"), ("k1", "gemini-2.5-flash"), ("k2", "gemini-2.5-flash")], calls
+assert L._provider_of("gemini-3.5-flash") == "gemini" and L._provider_of("gpt-oss:120b") == "ollama"
+print("gemini: OK")

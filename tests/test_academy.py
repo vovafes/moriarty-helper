@@ -40,8 +40,17 @@ class Chan:
         return self.msgs[i]
     @property
     def last(self): return list(self.msgs.values())[-1]
+    async def create_thread(self, name, type=None, auto_archive_duration=None):
+        if not THREAD_PERMS["create"]: raise discord.Forbidden(NS(status=403, reason="f"), "no perms")
+        t = Chan(900 + next(THREAD_IDS), name); THREADS[t.id] = t; return t
+    def permissions_for(self, me): return NS(create_public_threads=THREAD_PERMS["create"], send_messages_in_threads=True)
+THREADS, THREAD_PERMS, THREAD_IDS = {}, {"create": True}, __import__("itertools").count()
 class Guild:
     id = G; name = "Fam"
+    def get_thread(self, i): return THREADS.get(i)
+    async def fetch_channel(self, i):
+        if i not in THREADS: raise discord.NotFound(NS(status=404, reason="nf"), "nf")
+        return THREADS[i]
     def get_role(self, i): return ROLES.get(i)
     def get_channel(self, i): return CHANS.get(i)
     def get_member(self, i): return MEMBERS.get(i)
@@ -209,7 +218,9 @@ async def main():
     approve = ac.ApproveButton(row["id"])
     i, out = inter(cadet); await approve.callback(i); assert "только проверяющие" in out[-1]
     i, out = inter(tm); await approve.callback(i); assert "одобрен" in out[-1]
-    assert ac.get_points(G, 1) == 5 and rev_msg.deleted and "+5" in cadet.dms[-1]
+    assert ac.get_points(G, 1) == 5 and not rev_msg.deleted and "+5" in cadet.dms[-1]
+    e = rev_msg.edits[-1]; assert e["view"] is None and "✅ Одобрено" in [f.value for f in e["embed"].fields]   # отчёт остался, статус обновлён
+    th = THREADS[ac.get_thread_id(G, 1)]; assert th.name == "cadet" and th.last.kw["embed"].title.startswith(f"Отчёт #{row['id']}")
     i, out = inter(boss); await approve.callback(i); assert "уже рассмотрен" in out[-1] and ac.get_points(G, 1) == 5
     try: ac.decide(row["id"], "rejected", tm, "x"); assert False
     except modules.ValidationError: pass
@@ -227,7 +238,9 @@ async def main():
     modal.reason._value = "нет видео"; i, out = inter(tm); await modal.on_submit(i)
     r = ac.get_report(rid)
     assert r["status"] == "rejected" and r["reason"] == "нет видео" and r["reviewer_id"] == 2 and ac.get_points(G, 1) == 5
-    assert "нет видео" in cadet.dms[-1] and rev_msg.deleted
+    assert "нет видео" in cadet.dms[-1] and not rev_msg.deleted
+    e = rev_msg.edits[-1]; assert e["view"] is None and "❌ Отклонено" in [f.value for f in e["embed"].fields]
+    assert len(THREADS) == 1 and len(th.msgs) == 1                                  # отклонённые в ветку не попадают
 
     # threshold: 5 + 5 = 10 -> one ping in the review channel
     await submit(cadet, "https://x/2")
@@ -237,8 +250,23 @@ async def main():
     ping = review.last
     assert len(review.msgs) == n + 1 and "набрал(а) 10/10" in ping.content and "<@&14>" in ping.content
     assert [r.id for r in ping.kw["allowed_mentions"].roles] == [14]
+    assert len(THREADS) == 1 and len(th.msgs) == 3 and "10/10" in th.last.content     # отчёт + порог в ветке, один раз
+    assert th.last.kw["allowed_mentions"].roles is False                              # в ветке роли не пингуются
+
+    # ветку удалили вручную -> при следующем одобрении тихо создаётся новая; нет прав -> отчёт всё равно одобрен
+    del THREADS[th.id]
+    await submit(cadet, "https://x/9"); rid9 = db.query("SELECT MAX(id) AS i FROM academy_reports")[0]["i"]
+    i, out = inter(tm); await ac.ApproveButton(rid9).callback(i); assert "одобрен" in out[-1]
+    th2 = THREADS[ac.get_thread_id(G, 1)]; assert th2.id != th.id and th2.last.kw["embed"].title.startswith(f"Отчёт #{rid9}")
+    THREAD_PERMS["create"] = False; del THREADS[th2.id]
+    await submit(cadet, "https://x/10"); rid10 = db.query("SELECT MAX(id) AS i FROM academy_reports")[0]["i"]
+    i, out = inter(tm); await ac.ApproveButton(rid10).callback(i); assert "одобрен" in out[-1] and ac.get_report(rid10)["status"] == "approved"
+    assert not THREADS
+    THREAD_PERMS["create"] = True
+    db.execute("UPDATE academy_points SET points=10, threshold_notified=1 WHERE user_id=1")   # вернуть 10, порог уже отмечен
+    n = len(review.msgs)
     await modules.run_action("academy", "give", {"user": "1", "amount": 3}, ctx)
-    assert ac.get_points(G, 1) == 13 and len(review.msgs) == n + 1                  # notified only once
+    assert ac.get_points(G, 1) == 13 and len(review.msgs) == n and len(th2.msgs) == 1   # notified only once
 
     # manual give also checks the threshold (fallback ping: reviewers / ticket manager)
     setc(threshold_ping_roles=[])
@@ -257,7 +285,7 @@ async def main():
     # site tables
     assert ac._top_table(guild) == [{"user": "cadet (1)", "points": 13}]
     hist = ac._history_table(guild)
-    assert len(hist) == 3 and {h["status"] for h in hist} == {"✅ Одобрено", "❌ Отклонено"} and all(h["decided"] for h in hist)
+    assert len(hist) == 5 and {h["status"] for h in hist} == {"✅ Одобрено", "❌ Отклонено"} and all(h["decided"] for h in hist)
     await submit(cadet, "https://x/3")
     assert [p["task"] for p in ac._pending_table(guild)] == ["Патруль"]
     for t in modules.REGISTRY["academy"].tables:

@@ -135,8 +135,19 @@ async def vzh_reminder_loop():
             if not (remind_at <= now_msk_dt < target):
                 continue
 
-            recipients = [uid for uid in ev.get("slots", {}).values() if uid]
+            if now_msk_dt >= target:
+                continue
+            # Сначала помечаем и сохраняем: пока идут DM (await), другой проход цикла
+            # или повторный on_ready не должен увидеть сбор неотправленным
+            ev["reminded"] = True
+            save_data()
+            reminded_users = ev.setdefault("reminded_users", [])
+            recipients = list(dict.fromkeys(uid for uid in ev.get("slots", {}).values() if uid))
+            print(f"vzh_reminder_loop: pid={os.getpid()} event={msg_id} recipients={len(recipients)}")
             for uid in recipients:
+                if uid in reminded_users:
+                    continue
+                reminded_users.append(uid)
                 try:
                     user = await bot.fetch_user(uid)
                     embed = discord.Embed(
@@ -150,8 +161,6 @@ async def vzh_reminder_loop():
                     await user.send(embed=embed)
                 except Exception as e:
                     print(f"WARNING: vzh_reminder_loop DM {uid}: {e}")
-
-            ev["reminded"] = True
             save_data()
         except Exception as e:
             print(f"WARNING: vzh_reminder_loop event {msg_id}: {e}")

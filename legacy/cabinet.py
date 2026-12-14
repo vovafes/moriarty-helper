@@ -164,6 +164,18 @@ class PersonalCabinetView(ui.View):
         )
         await interaction.response.send_message(text, ephemeral=True)
 
+    @ui.button(label="Баллы академии", emoji="🎓", style=discord.ButtonStyle.secondary, custom_id="cabinet_academy", row=1)
+    async def btn_academy(self, interaction: discord.Interaction, button: ui.Button):
+        from core import modules
+        from modules import academy   # лениво: academy импортирует legacy.state, не тянем его при импорте кабинета
+        cfg = modules.get_config(interaction.guild_id, "academy")
+        if not cfg["enabled"]:
+            return await interaction.response.send_message("❌ Академия выключена.", ephemeral=True)
+        if not academy.can_submit(interaction.user, cfg):
+            return await interaction.response.send_message("❌ Эта кнопка только для участников академии.", ephemeral=True)
+        embed = await academy.my_points_embed(interaction.guild_id, interaction.user.id, cfg)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
 
 @tree.command(name="личный_кабинет", description="Создать панель личного кабинета в текущем канале")
 async def slash_cabinet(interaction: discord.Interaction):

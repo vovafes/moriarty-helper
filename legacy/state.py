@@ -485,6 +485,8 @@ def load_data():
         for g, v in data.get("inactive_panels", {}).items():
             inactive_panels[int(g)] = v
         for mid, ev in data.get("event_lists", {}).items():
+            if int(mid) in event_lists:
+                continue  # повторный on_ready: в памяти данные новее файла (reminded и т.п.), не затираем
             event_lists[int(mid)] = {
                 **{k: v for k, v in ev.items() if k not in ("slots", "reserve")},
                 "slots": {int(s): uid for s, uid in ev.get("slots", {}).items()},

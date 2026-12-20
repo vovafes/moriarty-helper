@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237179
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-politicheskix-partijax-v-shtate-san-andreas.3237179/#post-8856147
-- **Скрейп**: 2026-12-11T15:55:09
+- **Скрейп**: 2026-12-20T18:01:26
 - **Чанков**: 44
 - **Длина текста**: 11035 символов
 

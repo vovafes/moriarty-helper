@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237220
 - **URL**: https://forum.gta5rp.com/threads/zakon-ob-osobyx-rezhimax-i-protokolax-zaschity-v-shtate-san-andreas.3237220/#post-8856225
-- **Скрейп**: 2026-12-11T15:54:52
+- **Скрейп**: 2026-12-20T18:01:11
 - **Чанков**: 34
 - **Длина текста**: 19695 символов
 

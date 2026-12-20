@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237239
 - **URL**: https://forum.gta5rp.com/threads/dorozhnyi-kodeks-shtata-san-andreas.3237239/#post-8856265
-- **Скрейп**: 2026-12-11T15:54:45
+- **Скрейп**: 2026-12-20T18:01:04
 - **Чанков**: 77
 - **Длина текста**: 23414 символов
 

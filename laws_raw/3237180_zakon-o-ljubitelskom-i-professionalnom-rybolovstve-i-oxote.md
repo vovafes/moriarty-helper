@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237180
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-ljubitelskom-i-professionalnom-rybolovstve-i-oxote.3237180/#post-8856149
-- **Скрейп**: 2026-12-11T15:55:08
+- **Скрейп**: 2026-12-20T18:01:25
 - **Чанков**: 25
 - **Длина текста**: 6488 символов
 

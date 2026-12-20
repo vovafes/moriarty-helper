@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237254
 - **URL**: https://forum.gta5rp.com/threads/ugolovno-administrativnyi-kodeks-shtata-san-andreas.3237254/#post-8856296
-- **Скрейп**: 2026-12-11T15:54:36
+- **Скрейп**: 2026-12-20T18:00:56
 - **Чанков**: 97
 - **Длина текста**: 71072 символов
 

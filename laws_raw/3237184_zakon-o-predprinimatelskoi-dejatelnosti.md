@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237184
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-predprinimatelskoi-dejatelnosti.3237184/#post-8856155
-- **Скрейп**: 2026-12-11T15:55:05
+- **Скрейп**: 2026-12-20T18:01:22
 - **Чанков**: 16
 - **Длина текста**: 28200 символов
 

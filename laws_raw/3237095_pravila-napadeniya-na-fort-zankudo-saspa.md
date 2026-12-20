@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237095
 - **URL**: https://forum.gta5rp.com/threads/pravila-napadeniya-na-fort-zankudo-saspa.3237095/#post-8855935
-- **Скрейп**: 2026-12-11T15:55:48
+- **Скрейп**: 2026-12-20T18:02:03
 - **Чанков**: 47
 - **Длина текста**: 6599 символов
 

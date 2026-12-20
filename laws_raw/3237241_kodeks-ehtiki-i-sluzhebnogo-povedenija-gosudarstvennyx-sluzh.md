@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237241
 - **URL**: https://forum.gta5rp.com/threads/kodeks-ehtiki-i-sluzhebnogo-povedenija-gosudarstvennyx-sluzhaschix.3237241/#post-8856268
-- **Скрейп**: 2026-12-11T15:54:43
+- **Скрейп**: 2026-12-20T18:01:01
 - **Чанков**: 10
 - **Длина текста**: 14377 символов
 

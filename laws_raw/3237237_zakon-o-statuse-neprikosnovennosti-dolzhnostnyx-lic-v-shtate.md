@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237237
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-statuse-neprikosnovennosti-dolzhnostnyx-lic-v-shtate-san-andreas.3237237/#post-8856263
-- **Скрейп**: 2026-12-11T15:54:47
+- **Скрейп**: 2026-12-20T18:01:06
 - **Чанков**: 13
 - **Длина текста**: 5465 символов
 

@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237046
 - **URL**: https://forum.gta5rp.com/threads/pravila-gosudarstvennykh-struktur.3237046/#post-8855843
-- **Скрейп**: 2026-12-11T15:55:33
+- **Скрейп**: 2026-12-20T18:01:49
 - **Чанков**: 75
 - **Длина текста**: 20793 символов
 

@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237219
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-federalnom-bjuro-rassledovanii-fib.3237219/#post-8856223
-- **Скрейп**: 2026-12-11T15:54:54
+- **Скрейп**: 2026-12-20T18:01:12
 - **Чанков**: 29
 - **Длина текста**: 23377 символов
 

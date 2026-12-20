@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3410049
 - **URL**: https://forum.gta5rp.com/threads/pravila-gosudarstvennykh-fraktsii.3410049/#post-10001398
-- **Скрейп**: 2026-12-11T15:55:26
+- **Скрейп**: 2026-12-20T18:01:42
 - **Чанков**: 87
 - **Длина текста**: 22114 символов
 

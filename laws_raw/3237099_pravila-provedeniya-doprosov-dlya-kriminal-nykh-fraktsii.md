@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237099
 - **URL**: https://forum.gta5rp.com/threads/pravila-provedeniya-doprosov-dlya-kriminal-nykh-fraktsii.3237099/#post-8855939
-- **Скрейп**: 2026-12-11T15:55:45
+- **Скрейп**: 2026-12-20T18:02:00
 - **Чанков**: 12
 - **Длина текста**: 1893 символов
 

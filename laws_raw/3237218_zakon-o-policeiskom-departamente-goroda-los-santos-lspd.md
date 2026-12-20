@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237218
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-policeiskom-departamente-goroda-los-santos-lspd.3237218/#post-8856222
-- **Скрейп**: 2026-12-11T15:54:55
+- **Скрейп**: 2026-12-20T18:01:13
 - **Чанков**: 31
 - **Длина текста**: 19777 символов
 

@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237252
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-pravitelstve-shtata-san-andreas.3237252/#post-8856293
-- **Скрейп**: 2026-12-11T15:54:39
+- **Скрейп**: 2026-12-20T18:00:58
 - **Чанков**: 73
 - **Длина текста**: 26042 символов
 

@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237188
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-united-states-secret-service-usss.3237188/#post-8856161
-- **Скрейп**: 2026-12-11T15:54:59
+- **Скрейп**: 2026-12-20T18:01:17
 - **Чанков**: 27
 - **Длина текста**: 22162 символов
 

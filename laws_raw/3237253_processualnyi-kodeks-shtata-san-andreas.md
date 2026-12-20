@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237253
 - **URL**: https://forum.gta5rp.com/threads/processualnyi-kodeks-shtata-san-andreas.3237253/#post-8856294
-- **Скрейп**: 2026-12-11T15:54:38
+- **Скрейп**: 2026-12-20T18:00:57
 - **Чанков**: 61
 - **Длина текста**: 63022 символов
 

@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237097
 - **URL**: https://forum.gta5rp.com/threads/pravila-ogrableniya-ammunation-poyezda.3237097/#post-8855937
-- **Скрейп**: 2026-12-11T15:55:46
+- **Скрейп**: 2026-12-20T18:02:01
 - **Чанков**: 36
 - **Длина текста**: 5024 символов
 

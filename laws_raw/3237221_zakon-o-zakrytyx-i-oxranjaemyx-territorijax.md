@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237221
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-zakrytyx-i-oxranjaemyx-territorijax.3237221/#post-8856226
-- **Скрейп**: 2026-12-11T15:54:51
+- **Скрейп**: 2026-12-20T18:01:10
 - **Чанков**: 42
 - **Длина текста**: 21984 символов
 

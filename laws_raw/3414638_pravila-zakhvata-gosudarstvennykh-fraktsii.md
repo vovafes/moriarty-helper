@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3414638
 - **URL**: https://forum.gta5rp.com/threads/pravila-zakhvata-gosudarstvennykh-fraktsii.3414638/#post-10035588
-- **Скрейп**: 2026-12-11T15:55:18
+- **Скрейп**: 2026-12-20T18:01:34
 - **Чанков**: 26
 - **Длина текста**: 4228 символов
 

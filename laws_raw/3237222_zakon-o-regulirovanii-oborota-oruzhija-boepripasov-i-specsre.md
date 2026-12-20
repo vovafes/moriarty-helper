@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237222
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-regulirovanii-oborota-oruzhija-boepripasov-i-specsredstv-v-shtate-san-andreas.3237222/#post-8856227
-- **Скрейп**: 2026-12-11T15:54:50
+- **Скрейп**: 2026-12-20T18:01:08
 - **Чанков**: 43
 - **Длина текста**: 19697 символов
 

@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237137
 - **URL**: https://forum.gta5rp.com/threads/obshchiye-pravila-neofitsial-nykh-organizatsii.3237137/#post-8856037
-- **Скрейп**: 2026-12-11T15:55:52
+- **Скрейп**: 2026-12-20T18:02:07
 - **Чанков**: 22
 - **Длина текста**: 5186 символов
 

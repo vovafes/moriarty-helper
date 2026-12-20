@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237086
 - **URL**: https://forum.gta5rp.com/threads/pravila-zakhvata-gosudarstvennykh-organizatsii.3237086/#post-8855925
-- **Скрейп**: 2026-12-11T15:55:51
+- **Скрейп**: 2026-12-20T18:02:06
 - **Чанков**: 9
 - **Длина текста**: 981 символов
 

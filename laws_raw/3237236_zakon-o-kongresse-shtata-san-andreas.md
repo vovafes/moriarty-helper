@@ -2,7 +2,7 @@
 
 - **Thread ID**: 3237236
 - **URL**: https://forum.gta5rp.com/threads/zakon-o-kongresse-shtata-san-andreas.3237236/#post-8856262
-- **Скрейп**: 2026-12-11T15:54:48
+- **Скрейп**: 2026-12-20T18:01:07
 - **Чанков**: 34
 - **Длина текста**: 24889 символов
 

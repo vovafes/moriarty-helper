@@ -2,7 +2,10 @@
 Giveaways -- /giveaway start|end|reroll|cancel (and the same from the panel).
 A giveaway is a message with a persistent "participate" button; it ends by
 itself at the deadline (checked every 15 s), picks winners among members who
-are still on the server and announces them. Click the button again to leave.
+are still on the server and announces them in a thread under the giveaway
+message (in the channel only if the thread can't be created). The finished
+message gets a "reroll" button for the giveaway's host and server admins.
+Click the participate button again to leave.
 Optional role requirement. State is in SQLite so it survives restarts.
 """
 
@@ -124,6 +127,13 @@ def list_rows(guild_id: int) -> list[dict]:
 
 # ── logic ───────────────────────────────────────────────────────────────────
 
+def reroll_winners(candidates: list[int], previous: list[int], n: int, rng=random) -> list[int]:
+    """New people first; previous winners only fill the places nobody else can take."""
+    prev = set(previous)
+    fresh = pick_winners([u for u in candidates if u not in prev], n, rng)
+    return fresh + pick_winners([u for u in candidates if u in prev], n - len(fresh), rng)
+
+
 def pick_winners(candidates: list[int], n: int, rng=random) -> list[int]:
     pool = list(dict.fromkeys(candidates))
     return rng.sample(pool, min(n, len(pool)))
@@ -170,6 +180,85 @@ class GiveawayButton(ui.Button):
         await interaction.response.send_message("✅ Вы участвуете!" if joined else "Вы вышли из розыгрыша.", ephemeral=True)
 
 
+def _can_reroll(member: discord.Member, row: dict) -> bool:
+    """The host of this very giveaway, the server owner and admins."""
+    perms = member.guild_permissions
+    return member.id in (row["host_id"], member.guild.owner_id) or perms.administrator or perms.manage_guild
+
+
+_rerolling: set[int] = set()      # giveaways being rerolled right now, so a double click rerolls once
+
+
+class RerollButton(ui.DynamicItem[ui.Button], template=r"giveaway:reroll:(?P<id>\d+)"):
+    """The giveaway id is inside custom_id: parallel giveaways can't be mixed up, restarts don't matter."""
+
+    def __init__(self, giveaway_id: int):
+        super().__init__(ui.Button(label="Реролл", emoji="🔄", style=discord.ButtonStyle.secondary,
+                                   custom_id=f"giveaway:reroll:{giveaway_id}"))
+        self.giveaway_id = giveaway_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        async def deny(text):
+            await interaction.response.send_message(text, ephemeral=True)
+
+        if not modules.is_enabled(interaction.guild_id, "giveaways"):
+            return await deny("❌ Модуль розыгрышей выключен в панели.")
+        if self.giveaway_id in _rerolling:
+            return await deny("⏳ Реролл этого розыгрыша уже идёт.")
+        _rerolling.add(self.giveaway_id)
+        try:
+            row = await db.run(get_row, self.giveaway_id, interaction.guild_id)
+            if row is None or row["status"] != "ended":
+                return await deny("❌ Этот розыгрыш нельзя перевыбрать.")
+            if not _can_reroll(interaction.user, row):
+                return await deny("❌ Реролл доступен только организатору розыгрыша и администрации.")
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            winners = await finish_giveaway(interaction.guild, row, reroll=True)
+            names = " ".join(f"<@{u}>" for u in winners)
+            await interaction.followup.send(f"✅ Новые победители **{row['prize']}**: {names}" if winners
+                                            else "😕 Выбирать не из кого.", ephemeral=True)
+        finally:
+            _rerolling.discard(self.giveaway_id)
+
+
+def reroll_view(giveaway_id: int) -> ui.View:
+    view = ui.View(timeout=None)
+    view.add_item(RerollButton(giveaway_id))
+    return view
+
+
+async def _winners_thread(guild: discord.Guild, msg, prize: str):
+    """The giveaway message's thread (its id equals the message id), created on first use. None if impossible."""
+    thread = guild.get_thread(msg.id)
+    if thread is not None:
+        return thread
+    try:
+        return await msg.create_thread(name=f"🎉 {prize}"[:100], auto_archive_duration=10080)
+    except discord.HTTPException as exc:      # already exists but archived (not cached), or no permission
+        try:
+            return await guild.fetch_channel(msg.id)
+        except (discord.HTTPException, discord.InvalidData):
+            print(f"WARNING: giveaways: не удалось создать ветку для розыгрыша ({guild.name}): {exc}")
+            return None
+
+
+async def _announce(guild: discord.Guild, ch, msg, prize: str, text: str, winners: list[int]) -> None:
+    mentions = discord.AllowedMentions(everyone=False, roles=False, users=[discord.Object(u) for u in winners])
+    thread = await _winners_thread(guild, msg, prize) if msg is not None else None
+    for target in (thread, ch):               # the channel is the fallback, so a winner is never lost
+        if target is None:
+            continue
+        try:
+            await target.send(text, allowed_mentions=mentions)
+            return
+        except discord.HTTPException as exc:
+            print(f"WARNING: giveaways: не удалось объявить победителей ({guild.name}): {exc}")
+
+
 async def start_giveaway(guild: discord.Guild, channel, host, prize: str, seconds: int, winners: int,
                          required_role: int | None) -> int:
     cfg = modules.get_config(guild.id, "giveaways")
@@ -199,20 +288,24 @@ async def finish_giveaway(guild: discord.Guild, row: dict, *, reroll: bool = Fal
         if row["required_role"] and not any(r.id == row["required_role"] for r in m.roles):
             continue
         eligible.append(uid)
-    winners = pick_winners(eligible, row["winners_count"])
+    if reroll:
+        winners = reroll_winners(eligible, json.loads(row["winners"] or "[]"), row["winners_count"])
+    else:
+        winners = pick_winners(eligible, row["winners_count"])
     await db.run(mark, row["id"], "ended", winners)
     ch = guild.get_channel(row["channel_id"])
     if ch is not None:
-        done = {**row, "status": "ended"}
+        done, msg = {**row, "status": "ended"}, None
         try:
             if row["message_id"]:
                 msg = await ch.fetch_message(row["message_id"])
-                await msg.edit(embed=build_embed(done, len(entries), winners), view=None)
-            text = (f"🎉 {'Новые победители' if reroll else 'Победители'} розыгрыша **{row['prize']}**: "
-                    + " ".join(f"<@{u}>" for u in winners)) if winners else f"😕 В розыгрыше **{row['prize']}** никто не участвовал."
-            await ch.send(text, allowed_mentions=discord.AllowedMentions(users=[discord.Object(u) for u in winners]))
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            pass
+                await msg.edit(embed=build_embed(done, len(entries), winners),
+                               view=reroll_view(row["id"]) if winners else None)
+        except discord.HTTPException as exc:
+            print(f"WARNING: giveaways: сообщение розыгрыша #{row['id']} не обновлено: {exc}")
+        text = (f"🎉 {'Новые победители' if reroll else 'Победители'} розыгрыша **{row['prize']}**: "
+                + " ".join(f"<@{u}>" for u in winners)) if winners else f"😕 В розыгрыше **{row['prize']}** никто не участвовал."
+        await _announce(guild, ch, msg, row["prize"], text, winners)
     return winners
 
 
@@ -230,6 +323,7 @@ class Giveaways(commands.Cog):
         self.bot = bot
 
     async def cog_load(self):
+        self.bot.add_dynamic_items(RerollButton)
         self.bot.add_view(GiveawayView())      # keeps old buttons alive after a restart
         self.check_loop.start()
 

@@ -11,10 +11,12 @@ from legacy.helpers import (
     build_event_embed,
     can_manage_event_message,
     can_run_event,
+    event_when,
     get_vzh_faction,
     is_admin,
     is_admin_ctx,
     next_vzh_datetime,
+    vzh_day_warning,
 )
 from legacy.state import (
     event_command_roles,
@@ -119,7 +121,7 @@ async def _handle_thread_slot_pick(message: discord.Message):
         embed = build_event_embed(
             message.guild.id, data["title"], data["max"], slots,
             data.get("image_url"), data.get("note"), join_mode=join_mode,
-            event_time=data.get("event_time"), closed=data.get("closed", False),
+            event_time=event_when(data), closed=data.get("closed", False),
             reserve=reserve,
         )
         view = JoinEventView(message_id) if join_mode else EventView(message_id)
@@ -177,7 +179,7 @@ class SlotButton(ui.Button):
 
         save_data()
         new_view = EventView(self.message_id)
-        embed    = build_event_embed(interaction.guild_id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), event_time=data.get("event_time"), closed=data.get("closed", False), reserve=reserve)
+        embed    = build_event_embed(interaction.guild_id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), event_time=event_when(data), closed=data.get("closed", False), reserve=reserve)
         await interaction.response.defer()
         await interaction.message.edit(embed=embed, view=new_view)
         await update_thread_list(self.message_id)
@@ -222,7 +224,7 @@ class ReserveButton(ui.Button):
         embed = build_event_embed(
             interaction.guild_id, data["title"], data["max"], slots,
             data.get("image_url"), data.get("note"), join_mode=join_mode,
-            event_time=data.get("event_time"), closed=data.get("closed", False),
+            event_time=event_when(data), closed=data.get("closed", False),
             reserve=reserve,
         )
         view = JoinEventView(self.message_id) if join_mode else EventView(self.message_id)
@@ -259,7 +261,7 @@ class DeleteImageButton(ui.Button):
         embed = build_event_embed(
             interaction.guild_id, data["title"], data["max"], data["slots"],
             None, data.get("note"), join_mode=join_mode,
-            event_time=data.get("event_time"), closed=data.get("closed", False),
+            event_time=event_when(data), closed=data.get("closed", False),
             reserve=data.get("reserve", []),
         )
         view = JoinEventView(self.message_id) if join_mode else EventView(self.message_id)
@@ -315,7 +317,7 @@ class JoinButton(ui.Button):
             if uid == user_id:
                 slots[slot_num] = None
                 save_data()
-                embed = build_event_embed(interaction.guild_id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), join_mode=True, event_time=data.get("event_time"), closed=data.get("closed", False), reserve=reserve)
+                embed = build_event_embed(interaction.guild_id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), join_mode=True, event_time=event_when(data), closed=data.get("closed", False), reserve=reserve)
                 await interaction.response.defer()
                 await interaction.message.edit(embed=embed)
                 await update_thread_list(self.message_id)
@@ -329,7 +331,7 @@ class JoinButton(ui.Button):
                     reserve.remove(user_id)
                 slots[i] = user_id
                 save_data()
-                embed = build_event_embed(interaction.guild_id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), join_mode=True, event_time=data.get("event_time"), closed=data.get("closed", False), reserve=reserve)
+                embed = build_event_embed(interaction.guild_id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), join_mode=True, event_time=event_when(data), closed=data.get("closed", False), reserve=reserve)
                 await interaction.response.defer()
                 await interaction.message.edit(embed=embed)
                 await update_thread_list(self.message_id)
@@ -401,7 +403,7 @@ class KickButton(ui.Button):
                     where = f"слота **{slot_num}**"
                 save_data()
                 join_mode = data.get("mode") == "join"
-                embed = build_event_embed(inter.guild_id, data["title"], data["max"], data["slots"], data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=data.get("event_time"), closed=data.get("closed", False), reserve=reserve)
+                embed = build_event_embed(inter.guild_id, data["title"], data["max"], data["slots"], data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=event_when(data), closed=data.get("closed", False), reserve=reserve)
                 try:
                     ch = bot.get_channel(data["channel_id"])
                     orig_msg = await ch.fetch_message(self.message_id)
@@ -463,7 +465,7 @@ class PromoteButton(ui.Button):
                 slots[target_slot] = promoted_uid
                 save_data()
                 join_mode = data.get("mode") == "join"
-                embed = build_event_embed(inter.guild_id, data["title"], data["max"], data["slots"], data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=data.get("event_time"), closed=data.get("closed", False), reserve=reserve)
+                embed = build_event_embed(inter.guild_id, data["title"], data["max"], data["slots"], data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=event_when(data), closed=data.get("closed", False), reserve=reserve)
                 try:
                     ch = bot.get_channel(data["channel_id"])
                     orig_msg = await ch.fetch_message(self.message_id)
@@ -499,7 +501,7 @@ class CloseListButton(ui.Button):
         save_data()
 
         join_mode = data.get("mode") == "join"
-        embed = build_event_embed(interaction.guild_id, data["title"], data["max"], data["slots"], data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=data.get("event_time"), closed=data["closed"], reserve=data.get("reserve", []))
+        embed = build_event_embed(interaction.guild_id, data["title"], data["max"], data["slots"], data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=event_when(data), closed=data["closed"], reserve=data.get("reserve", []))
         try:
             ch = bot.get_channel(data["channel_id"])
             orig_msg = await ch.fetch_message(self.message_id)
@@ -556,7 +558,7 @@ async def _create_event_message(channel, guild, title: str, max_count: int, imag
     join_mode = force_join_mode or max_count > 24
     slots     = {i: None for i in range(1, max_count + 1)}
 
-    embed = build_event_embed(guild.id, title, max_count, slots, image_ref, join_mode=join_mode, event_time=event_time)
+    embed = build_event_embed(guild.id, title, max_count, slots, image_ref, join_mode=join_mode, event_time=event_when({"event_time": event_time, "event_datetime": event_datetime}))
 
     if image_file:
         msg = await channel.send(content=content, embed=embed, file=image_file)
@@ -705,9 +707,13 @@ async def взх_cmd(ctx, *, args: str = ""):
 
     hour, minute = map(int, event_time.split(":"))
     faction = get_vzh_faction(ctx.guild.id)
-    event_datetime = next_vzh_datetime(now_msk(), hour, minute, faction).isoformat()
+    target = next_vzh_datetime(now_msk(), hour, minute, faction)
 
-    await _create_event_message(ctx.channel, ctx.guild, название, количество, image_file, image_ref, content=content, force_join_mode=True, event_time=event_time, cmd="vzh", event_datetime=event_datetime)
+    await _create_event_message(ctx.channel, ctx.guild, название, количество, image_file, image_ref, content=content, force_join_mode=True, event_time=event_time, cmd="vzh", event_datetime=target.isoformat())
+    warning = vzh_day_warning(название, target, faction)
+    if warning:
+        await ctx.send(f"{ctx.author.mention} {warning}", delete_after=180,
+                       allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[ctx.author]))
 
 
 @bot.command(name="роль_взх")
@@ -1104,7 +1110,7 @@ async def замена_cmd(ctx, кого: int, на_кого: int = 0):
         channel = bot.get_channel(data["channel_id"])
         msg = await channel.fetch_message(msg_id)
         join_mode = data.get("mode") == "join"
-        embed = build_event_embed(ctx.guild.id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=data.get("event_time"), closed=data.get("closed", False), reserve=data.get("reserve", []))
+        embed = build_event_embed(ctx.guild.id, data["title"], data["max"], slots, data.get("image_url"), data.get("note"), join_mode=join_mode, event_time=event_when(data), closed=data.get("closed", False), reserve=data.get("reserve", []))
         view = JoinEventView(msg_id) if join_mode else EventView(msg_id)
         await msg.edit(embed=embed, view=view)
     except Exception:

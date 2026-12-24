@@ -1,5 +1,6 @@
 """helpers -- split out of main.py."""
 
+import re
 from datetime import datetime, timedelta
 
 import discord
@@ -156,6 +157,51 @@ def next_vzh_datetime(anchor: datetime, hour: int, minute: int, faction: str) ->
         if candidate >= anchor:
             return candidate
     return anchor.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def event_when(ev: dict) -> str | None:
+    """Когда сбор: «Вт 15.12, 18:30 МСК», если дата посчитана (ВЗХ), иначе просто введённое время."""
+    if not ev.get("event_datetime"):
+        return ev.get("event_time")
+    dt = datetime.fromisoformat(ev["event_datetime"])
+    return f"{VZH_WEEKDAY_NAMES[dt.weekday()]} {dt:%d.%m, %H:%M} МСК"
+
+
+# Пн=0 ... Вс=6; с запасом на опечатки вроде «Вторик» и «СУБОТА»
+_TITLE_WEEKDAYS = [re.compile(rf"\b(?:{p})\b", re.IGNORECASE) for p in (
+    r"пн|понедельн?ик\w*", r"вт|вторн?ик\w*", r"ср|сред[ауые]", r"чт|чт?етверг\w*",
+    r"пт|пятниц\w*", r"сб|субб?от\w*", r"вс|воскр\w*")]
+
+
+def _title_dates(title: str, target: datetime) -> set:
+    """Даты вида 15.12 из названия. Далёкие от сбора отбрасываем: «19.10» — это скорее время."""
+    out = set()
+    for d, m in re.findall(r"(?<![\d.:])(\d{1,2})\.(\d{1,2})(?![\d:])", title):
+        for year in (target.year - 1, target.year, target.year + 1):
+            try:
+                day = datetime(year, int(m), int(d)).date()
+            except ValueError:
+                continue
+            if abs((day - target.date()).days) <= 14:
+                out.add(day)
+    return out
+
+
+def vzh_day_warning(title: str, target: datetime, faction: str) -> str | None:
+    """Текст для создателя !vzh, если день в названии не совпал с датой, которую выбрал бот. Иначе None."""
+    dates = _title_dates(title, target)
+    named = {i for i, rx in enumerate(_TITLE_WEEKDAYS) if rx.search(title)}
+    if (not named or target.weekday() in named) and (not dates or target.date() in dates):
+        return None
+    when = event_when({"event_datetime": target.isoformat()})
+    text = (f"⚠️ В названии «{title}» указан другой день, а бот выбрал **{when}**. Напоминание придёт за 30 минут до этого времени.\n"
+            f"Расписание сейчас: {VZH_FACTION_LABELS.get(faction, faction)} ({_vzh_schedule_str(faction)}).\n")
+    days = named or {d.weekday() for d in dates}
+    if days & VZH_FACTION_WEEKDAYS.get(faction, set()):
+        return text + "Этот день в расписании есть, но бот берёт ближайший подходящий. Закрой этот список (🔒 в ветке), чтобы напоминание не ушло, и создай сбор заново, когда ближайшим станет нужный день."
+    return text + ("Если фракция не та: `/панель_настройки` → 🎯 Сборы → ВЗХ → «📅 Фракция для расписания ВЗХ». "
+                   "Потом закрой этот список (🔒 в ветке), чтобы напоминание не ушло, и создай сбор заново: дата готового сбора сама не изменится.")
+
 
 
 def declension(n: int) -> str:

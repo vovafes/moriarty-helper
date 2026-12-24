@@ -10,6 +10,7 @@ from discord.ext import tasks
 
 from core import voice_hold
 from legacy.app import bot, now_msk
+from legacy.helpers import event_when
 from legacy.state import (
     backup_settings,
     event_lists,
@@ -154,7 +155,7 @@ async def vzh_reminder_loop():
                         title="⏰ Напоминание о сборе ВЗХ",
                         description=(
                             f"**{ev.get('title', 'ВЗХ')}**\n"
-                            f"Начало в `{ev.get('event_time')}` — через 30 минут!"
+                            f"Начало: **{event_when(ev)}** — через 30 минут!"
                         ),
                         color=discord.Color.orange(),
                     )

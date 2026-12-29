@@ -24,7 +24,7 @@ from legacy.app import bot, tree  # noqa: F401  (tree registers the slash comman
 from legacy import (  # noqa: F401
     afk, cabinet, contracts, core_events, economy, events, feedback, obshak,
     private_vc, recruit, roster, roulette, settings_panel, shop, stats_gta,
-    tickets, timers, voice_rewards, vzp_monitor, warns,
+    tickets, timers, voice_rewards, warns,
 )
 
 # Старый функционал в веб-панели (регистрирует модули панели поверх legacy-состояния)

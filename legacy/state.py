@@ -260,6 +260,8 @@ voice_join_times: dict = {}
 
 
 # ⚔️ ВЗП МОНИТОРИНГ
+# Старый мониторинг ВЗП удалён (его API закрыт, вместо него modules/vzp_banner.py);
+# эти два словаря только сохраняют прежние данные в data.json.
 # { guild_id: { "familyId", "familyName", "serverId", "alertChannelId",
 #               "resultsChannelId", "mentionRoles", "mentionUsers",
 #               "pollInterval", "monitoringEnabled" } }
@@ -269,9 +271,6 @@ vzp_monitor_config: dict = {}
 # { guild_id: { event_id: "notified" | "completed" } }
 vzp_processed_events: dict = {}
 
-
-# { guild_id: float } — timestamp последней проверки
-vzp_last_check: dict = {}
 
 
 # 💰 ОБЩАК

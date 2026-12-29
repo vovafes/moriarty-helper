@@ -86,9 +86,6 @@ from legacy.timers import (
 from legacy.voice_rewards import (
     voice_reward_loop,
 )
-from legacy.vzp_monitor import (
-    vzp_monitor_loop,
-)
 from legacy.warns import (
     WarnListView,
 )
@@ -282,8 +279,6 @@ async def on_ready():
         await tree.sync()
     except discord.HTTPException as exc:       # e.g. over the 100-command limit: don't abort the rest of startup
         print(f"WARNING: tree.sync не удался, слэш-команды не обновлены: {exc}")
-    if not vzp_monitor_loop.is_running():
-        vzp_monitor_loop.start()
     print(f"Bot online: {bot.user} (ID: {bot.user.id})")
     await bot.change_presence(activity=discord.Activity(
         type=discord.ActivityType.watching,

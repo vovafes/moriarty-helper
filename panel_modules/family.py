@@ -1,6 +1,5 @@
 """Panel modules: family-management features (tickets, events, warns, cabinets, ...)."""
 
-import aiohttp
 import discord
 
 from core import modules
@@ -24,13 +23,12 @@ from legacy.state import (
     obshak_log_channels, obshak_panels, obshak_ping_roles, private_vc_settings, private_vcs,
     recruit_cabinet_panels, recruit_stats, reject_log_channels, roster_settings, save_data, ticket_manager_roles,
     ticket_panels, ticket_ping_role, ticket_texts, ticket_viewer_roles, vzh_roles, vzh_roles2,
-    vzh_schedule_settings, vzp_monitor_config, vzp_processed_events, vzp_roles, vzp_roles2, warn_log_channels,
+    vzh_schedule_settings, vzp_roles, vzp_roles2, warn_log_channels,
     warn_roles, warns_db,
 )
 from legacy.tickets import TicketPanelView
-from legacy.vzp_monitor import _vzp_get, _vzp_unwrap
 from panel_modules.common import (
-    PANEL_FIELDS, bot, channel_name, name_of, parse_ids, publish_panel, put, role_name, spawn, to_epoch,
+    PANEL_FIELDS, bot, channel_name, name_of, publish_panel, put, role_name, spawn, to_epoch,
 )
 
 reg = modules.register
@@ -558,63 +556,3 @@ reg(modules.Module(
 ))
 modules.register_table("afk", "afk", _afk_table)
 modules.register_table("afk", "inactive", _inactive_table)
-
-
-# ── Мониторинг ВЗП ──────────────────────────────────────────────────────────
-
-def _vzp_load(gid):
-    c = vzp_monitor_config.get(gid) or {}
-    return {
-        "enabled": bool(c.get("monitoringEnabled")), "family": f"{c.get('familyName')} (ID {c.get('familyId')})" if c.get("familyId") else "",
-        "server_id": c.get("serverId"), "alert_channel": c.get("alertChannelId"), "results_channel": c.get("resultsChannelId"),
-        "mention_roles": c.get("mentionRoles", []), "mention_users": " ".join(str(u) for u in c.get("mentionUsers", [])),
-        "poll_interval": c.get("pollInterval", 20),
-    }
-
-
-def _vzp_save(gid, cfg):
-    c = vzp_monitor_config.get(gid)
-    if not c or not c.get("familyId"):
-        raise modules.ValidationError("Сначала привяжите семью кнопкой «Привязать семью»")
-    c.update({"serverId": cfg["server_id"], "alertChannelId": cfg["alert_channel"], "resultsChannelId": cfg["results_channel"],
-              "mentionRoles": cfg["mention_roles"], "mentionUsers": parse_ids(cfg["mention_users"]),
-              "pollInterval": cfg["poll_interval"] or 20, "monitoringEnabled": bool(cfg["enabled"])})
-    save_data()
-
-
-async def _vzp_set_family(ctx, p):
-    raw = str(p["family"]).strip().rstrip("/").split("/")[-1]
-    if not raw.isdigit():
-        raise modules.ValidationError("Нужен числовой ID семьи или ссылка вида vzp-gta5rp.com/stats/families/15607")
-    async with aiohttp.ClientSession() as session:
-        org = _vzp_unwrap(await _vzp_get(session, f"/stats/organizations/{raw}"))
-    if not isinstance(org, dict) or not org.get("id"):
-        raise modules.ValidationError(f"Семья с ID {raw} не найдена в API")
-    c = vzp_monitor_config.setdefault(ctx.guild.id, {
-        "serverId": None, "alertChannelId": None, "resultsChannelId": None, "mentionRoles": [], "mentionUsers": [],
-        "pollInterval": 20, "monitoringEnabled": False})
-    c["familyId"], c["familyName"] = org.get("id"), org.get("name")
-    vzp_processed_events.setdefault(ctx.guild.id, {})
-    save_data()
-    return f"Привязана семья «{org.get('name')}»"
-
-
-reg(modules.Module(
-    key="vzp_monitor", title="Мониторинг ВЗП", icon="⚔️", category="family", default_enabled=False,
-    description="Следит за войнами семьи через API vzp-gta5rp.com и пишет о начале и результатах.",
-    fields=[
-        {"key": "family", "label": "Привязанная семья", "type": "text", "default": "", "group": "Семья",
-         "help": "Меняется кнопкой «Привязать семью» ниже (это поле только для просмотра)", "readonly": True},
-        {"key": "server_id", "label": "ID сервера GTA5RP", "type": "number", "default": None, "min": 1, "max": 99, "group": "Сервер",
-         "help": "1 = Downtown, 20 = Murrieta и т.д. (номера серверов GTA5RP)"},
-        {"key": "poll_interval", "label": "Интервал опроса, сек", "type": "number", "default": 20, "min": 5, "max": 600, "group": "Сервер"},
-        {"key": "alert_channel", "label": "Канал: начало войны", "type": "channel", "kind": "text", "default": None, "group": "Уведомления"},
-        {"key": "results_channel", "label": "Канал: результаты", "type": "channel", "kind": "text", "default": None, "group": "Уведомления"},
-        {"key": "mention_roles", "label": "Роли для тега", "type": "roles", "default": [], "group": "Уведомления"},
-        {"key": "mention_users", "label": "Пользователи для тега (ID)", "type": "text", "default": "", "group": "Уведомления",
-         "help": "Через пробел или запятую"},
-    ],
-    loader=_vzp_load, saver=_vzp_save,
-    actions=[modules.Action("family", "Привязать семью", _vzp_set_family, params=[
-        {"key": "family", "label": "ID семьи или ссылка", "type": "text"}])],
-))

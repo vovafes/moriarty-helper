@@ -82,15 +82,7 @@ async def vp():
     assert st.voice_presence_settings[G] == {"channel_id": 5, "enabled": False}
 asyncio.run(vp())
 
-try: setc("vzp_monitor", server_id=1); assert False                           # no family bound yet
-except modules.ValidationError: pass
-st.vzp_monitor_config[G] = {"familyId": 7, "familyName": "Fam", "serverId": None, "alertChannelId": None,
-                            "resultsChannelId": None, "mentionRoles": [], "mentionUsers": [], "pollInterval": 20,
-                            "monitoringEnabled": False}
-setc("vzp_monitor", server_id=20, alert_channel=1, results_channel=2, mention_users="<@5> 6,7", enabled=True)
-c = st.vzp_monitor_config[G]
-assert c["serverId"] == 20 and c["mentionUsers"] == [5, 6, 7] and c["monitoringEnabled"] is True and c["familyId"] == 7
-assert cfg("vzp_monitor")["family"] == "Fam (ID 7)" and cfg("vzp_monitor")["enabled"] is True
+assert "vzp_monitor" not in modules.REGISTRY                                  # removed: its API is closed
 
 setc("pvp", channel=99, events=["airdrop"], image_url="")
 import pvp_module

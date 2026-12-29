@@ -11,3 +11,5 @@ imageio-ffmpeg>=0.6
 deno>=2.5
 # libopus для discord.py: на сервере её нет в системе, берём из колеса PyAV (av.libs/libopus-*.so)
 av>=14
+# баннеры ВЗП: core/vzp_card.py рисует картинку
+Pillow>=11,<13
